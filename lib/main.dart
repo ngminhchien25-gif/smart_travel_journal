@@ -1,9 +1,11 @@
-import 'dart:async';
+import 'dart:ui' show PlatformDispatcher;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+
 import 'app/app.dart';
 import 'core/di/injection_container.dart';
 import 'core/observers/app_bloc_observer.dart';
