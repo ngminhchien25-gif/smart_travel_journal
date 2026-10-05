@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../core/di/injection_container.dart';
 import '../features/map_journal/presentation/cubit/location_cubit.dart';
 import '../features/map_journal/presentation/screens/map_screen.dart';
+import '../features/notes/presentation/cubit/notes_cubit.dart';
 import 'theme/app_theme.dart';
 
 class SmartTravelJournalApp extends StatelessWidget {
@@ -16,9 +17,12 @@ class SmartTravelJournalApp extends StatelessWidget {
         BlocProvider<LocationCubit>(
           create: (_) => sl<LocationCubit>()..locate(),
         ),
+        BlocProvider<NotesCubit>(
+          create: (_) => sl<NotesCubit>()..load(),
+        ),
       ],
       child: MaterialApp(
-        title: 'Nhật ký hành trình',
+        title: 'Diago',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light,
         home: const MapScreen(),

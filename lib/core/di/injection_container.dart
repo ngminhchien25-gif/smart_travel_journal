@@ -2,7 +2,9 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:get_it/get_it.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+
 import '../../features/map_journal/map_journal_injection.dart';
+import '../../features/notes/notes_injection.dart';
 import '../network/dio_client.dart';
 import '../network/network_info.dart';
 import '../storage/hive_boxes.dart';
@@ -23,5 +25,9 @@ Future<void> configureDependencies() async {
   sl.registerLazySingleton<Dio>(
     () => DioClient.create(tokenStorage: sl<TokenStorage>()),
   );
+
+  // ---- Features ----
   registerMapJournalDependencies(sl);
+
+  await initNotes(sl);
 }

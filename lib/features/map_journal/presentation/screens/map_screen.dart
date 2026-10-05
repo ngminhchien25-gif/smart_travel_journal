@@ -3,6 +3,12 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../../notes/presentation/cubit/notes_cubit.dart';
+import '../../../notes/presentation/cubit/notes_state.dart';
+import '../../../notes/presentation/widgets/category_filter_bar.dart';
+import '../../../notes/presentation/widgets/note_detail_sheet.dart';
+import '../../../notes/presentation/widgets/note_form_sheet.dart';
+import '../../../notes/presentation/widgets/note_marker_layer.dart';
 import '../../domain/entities/geo_position.dart';
 import '../cubit/location_cubit.dart';
 import '../cubit/location_state.dart';
@@ -10,7 +16,10 @@ import '../widgets/location_status_banner.dart';
 
 class MapScreen extends StatefulWidget {
   const MapScreen({super.key, this.tileProvider});
+
+  /// null = NetworkTileProvider mặc định; test truyền provider giả.
   final TileProvider? tileProvider;
+
   @override
   State<MapScreen> createState() => _MapScreenState();
 }
@@ -62,6 +71,9 @@ class _MapScreenState extends State<MapScreen> {
                   initialZoom: userLatLng == null ? 13 : _firstFixZoom,
                   minZoom: 3,
                   maxZoom: 19,
+                  // Nhấn giữ bản đồ để tạo ghi chú tại đúng điểm chạm.
+                  onLongPress: (TapPosition _, LatLng point) =>
+                      showNoteFormSheet(context, point),
                   onMapReady: () {
                     _mapReady = true;
                     final LocationState current =
@@ -82,13 +94,29 @@ class _MapScreenState extends State<MapScreen> {
                   TileLayer(
                     urlTemplate:
                         'https://api.maptiler.com/maps/streets-v2/256/{z}/{x}/{y}.png?key={apiKey}',
-                    additionalOptions: const <String, String>{'apiKey': String.fromEnvironment('MAPTILER_KEY')},
+                    // Truyền khóa khi chạy: --dart-define=MAPTILER_KEY=xxxx
+                    additionalOptions: const <String, String>{
+                      'apiKey': String.fromEnvironment('MAPTILER_KEY'),
+                    },
                     userAgentPackageName: 'vn.edu.hcmunre.smart_travel_journal',
                     maxNativeZoom: 19,
                     tileProvider: widget.tileProvider,
                     errorTileCallback: (tile, error, stackTrace) =>
                         debugPrint('Tile ${tile.coordinates} lỗi: $error'),
                   ),
+
+                  // Marker ghi chú: đặt trước lớp vị trí người dùng để chấm xanh nằm trên cùng.
+                  BlocBuilder<NotesCubit, NotesState>(
+                    buildWhen: (NotesState p, NotesState c) =>
+                        p.notes != c.notes ||
+                        p.categoryFilter != c.categoryFilter,
+                    builder: (BuildContext context, NotesState notes) =>
+                        NoteMarkerLayer(
+                      notes: notes.visibleNotes,
+                      onTap: (note) => showNoteDetailSheet(context, note),
+                    ),
+                  ),
+
                   if (position != null && userLatLng != null) ...<Widget>[
                     CircleLayer(
                       circles: <CircleMarker>[
@@ -115,31 +143,53 @@ class _MapScreenState extends State<MapScreen> {
                   ],
                   const RichAttributionWidget(
                     attributions: <SourceAttribution>[
-                      TextSourceAttribution('© OpenStreetMap contributors © CARTO'),
+                      TextSourceAttribution(
+                        '© MapTiler © OpenStreetMap contributors',
+                      ),
                     ],
                   ),
                 ],
               ),
               SafeArea(
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  child: LocationStatusBanner(
-                    state: state,
-                    onRetry: () => context.read<LocationCubit>().locate(),
-                    onOpenSettings: (failure) => context
-                        .read<LocationCubit>()
-                        .openSettingsFor(failure),
-                  ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    LocationStatusBanner(
+                      state: state,
+                      onRetry: () => context.read<LocationCubit>().locate(),
+                      onOpenSettings: (failure) => context
+                          .read<LocationCubit>()
+                          .openSettingsFor(failure),
+                    ),
+                    const CategoryFilterBar(),
+                  ],
                 ),
               ),
             ],
           ),
-          floatingActionButton: FloatingActionButton(
-            tooltip: 'Vị trí của tôi',
-            onPressed: () => context.read<LocationCubit>().recenter(),
-            child: Icon(
-              state.followUser ? Icons.my_location : Icons.location_searching,
-            ),
+          floatingActionButton: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (userLatLng != null) ...<Widget>[
+                FloatingActionButton.small(
+                  heroTag: 'add_note_here',
+                  tooltip: 'Ghi chú tại đây',
+                  onPressed: () => showNoteFormSheet(context, userLatLng),
+                  child: const Icon(Icons.edit_location_alt),
+                ),
+                const SizedBox(height: 12),
+              ],
+              FloatingActionButton(
+                heroTag: 'recenter',
+                tooltip: 'Vị trí của tôi',
+                onPressed: () => context.read<LocationCubit>().recenter(),
+                child: Icon(
+                  state.followUser
+                      ? Icons.my_location
+                      : Icons.location_searching,
+                ),
+              ),
+            ],
           ),
         );
       },
