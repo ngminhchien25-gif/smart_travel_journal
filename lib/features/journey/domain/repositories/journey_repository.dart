@@ -20,4 +20,6 @@ abstract class JourneyRepository {
   Future<Either<Failure, List<Journey>>> getJourneys();
 
   Future<Either<Failure, Unit>> deleteJourney(String id);
+
+  Future<Either<Failure, Unit>> discardActive(String journeyId);
 }

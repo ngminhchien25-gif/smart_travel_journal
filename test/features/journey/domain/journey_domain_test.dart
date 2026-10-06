@@ -25,7 +25,12 @@ class FakeJourneyRepository implements JourneyRepository {
   final List<TrackPoint> track = <TrackPoint>[];
   final List<Journey> finished = <Journey>[];
   int finishCalls = 0;
-
+  @override
+  Future<Either<Failure, Unit>> discardActive(String id) async {
+    active = null;
+    track.clear();
+    return const Right<Failure, Unit>(unit);
+  }
   @override
   Future<Either<Failure, Journey>> start(Journey journey) async {
     active = journey;

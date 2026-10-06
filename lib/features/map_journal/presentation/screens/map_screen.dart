@@ -3,21 +3,34 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../../journey/presentation/bloc/journey_bloc.dart';
+import '../../../journey/presentation/bloc/journey_event.dart';
+import '../../../journey/presentation/bloc/journey_state.dart';
+import '../../../journey/presentation/widgets/journey_polyline_layer.dart';
+import '../../../journey/presentation/widgets/journey_status_card.dart';
+
 import '../../../notes/presentation/cubit/notes_cubit.dart';
 import '../../../notes/presentation/cubit/notes_state.dart';
 import '../../../notes/presentation/widgets/category_filter_bar.dart';
 import '../../../notes/presentation/widgets/note_detail_sheet.dart';
 import '../../../notes/presentation/widgets/note_form_sheet.dart';
 import '../../../notes/presentation/widgets/note_marker_layer.dart';
+
 import '../../domain/entities/geo_position.dart';
 import '../cubit/location_cubit.dart';
 import '../cubit/location_state.dart';
 import '../widgets/location_status_banner.dart';
 
+String formatDistance(double distanceMeters) {
+  if (distanceMeters >= 1000) {
+    return '${(distanceMeters / 1000).toStringAsFixed(2)} km';
+  }
+  return '${distanceMeters.toStringAsFixed(0)} m';
+}
+
 class MapScreen extends StatefulWidget {
   const MapScreen({super.key, this.tileProvider});
 
-  /// null = NetworkTileProvider mặc định; test truyền provider giả.
   final TileProvider? tileProvider;
 
   @override
@@ -47,152 +60,197 @@ class _MapScreenState extends State<MapScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return BlocConsumer<LocationCubit, LocationState>(
-      listenWhen: (LocationState prev, LocationState curr) =>
-          curr.followUser &&
-          curr.position != null &&
-          (prev.position != curr.position || !prev.followUser),
-      listener: (BuildContext context, LocationState state) {
-        _centerOn(state.position!, firstFix: !state.hasCentered);
+    return BlocListener<JourneyBloc, JourneyState>(
+      listenWhen: (JourneyState p, JourneyState c) =>
+          (c.errorMessage != null && c.errorMessage != p.errorMessage) ||
+          (c.lastFinished != null && c.lastFinished != p.lastFinished),
+      listener: (BuildContext context, JourneyState s) {
+        final String? text = s.errorMessage ??
+            (s.lastFinished == null
+                ? null
+                : 'Đã lưu hành trình · ${formatDistance(s.lastFinished!.distanceM)}');
+        if (text != null) {
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(content: Text(text)));
+        }
       },
-      builder: (BuildContext context, LocationState state) {
-        final GeoPosition? position = state.position;
-        final LatLng? userLatLng = position == null
-            ? null
-            : LatLng(position.latitude, position.longitude);
+      child: BlocConsumer<LocationCubit, LocationState>(
+        listenWhen: (LocationState prev, LocationState curr) =>
+            curr.followUser &&
+            curr.position != null &&
+            (prev.position != curr.position || !prev.followUser),
+        listener: (BuildContext context, LocationState state) {
+          _centerOn(state.position!, firstFix: !state.hasCentered);
+        },
+        builder: (BuildContext context, LocationState state) {
+          final GeoPosition? position = state.position;
+          final LatLng? userLatLng = position == null
+              ? null
+              : LatLng(position.latitude, position.longitude);
 
-        return Scaffold(
-          body: Stack(
-            children: <Widget>[
-              FlutterMap(
-                mapController: _mapController,
-                options: MapOptions(
-                  initialCenter: userLatLng ?? _fallbackCenter,
-                  initialZoom: userLatLng == null ? 13 : _firstFixZoom,
-                  minZoom: 3,
-                  maxZoom: 19,
-                  // Nhấn giữ bản đồ để tạo ghi chú tại đúng điểm chạm.
-                  onLongPress: (TapPosition _, LatLng point) =>
-                      showNoteFormSheet(context, point),
-                  onMapReady: () {
-                    _mapReady = true;
-                    final LocationState current =
-                        context.read<LocationCubit>().state;
-                    if (current.position != null && !current.hasCentered) {
-                      _centerOn(current.position!, firstFix: true);
-                    }
-                  },
-                  onPositionChanged: (MapCamera camera, bool hasGesture) {
-                    if (hasGesture) {
-                      context
-                          .read<LocationCubit>()
-                          .setFollowUser(follow: false);
-                    }
-                  },
-                ),
-                children: <Widget>[
-                  TileLayer(
-                    urlTemplate:
-                        'https://api.maptiler.com/maps/streets-v2/256/{z}/{x}/{y}.png?key={apiKey}',
-                    // Truyền khóa khi chạy: --dart-define=MAPTILER_KEY=xxxx
-                    additionalOptions: const <String, String>{
-                      'apiKey': String.fromEnvironment('MAPTILER_KEY'),
+          return Scaffold(
+            body: Stack(
+              children: <Widget>[
+                FlutterMap(
+                  mapController: _mapController,
+                  options: MapOptions(
+                    initialCenter: userLatLng ?? _fallbackCenter,
+                    initialZoom: userLatLng == null ? 13 : _firstFixZoom,
+                    minZoom: 3,
+                    maxZoom: 19,
+                    onLongPress: (TapPosition _, LatLng point) =>
+                        showNoteFormSheet(context, point),
+                    onMapReady: () {
+                      _mapReady = true;
+                      final LocationState current =
+                          context.read<LocationCubit>().state;
+                      if (current.position != null && !current.hasCentered) {
+                        _centerOn(current.position!, firstFix: true);
+                      }
                     },
-                    userAgentPackageName: 'vn.edu.hcmunre.smart_travel_journal',
-                    maxNativeZoom: 19,
-                    tileProvider: widget.tileProvider,
-                    errorTileCallback: (tile, error, stackTrace) =>
-                        debugPrint('Tile ${tile.coordinates} lỗi: $error'),
+                    onPositionChanged: (MapCamera camera, bool hasGesture) {
+                      if (hasGesture) {
+                        context
+                            .read<LocationCubit>()
+                            .setFollowUser(follow: false);
+                      }
+                    },
                   ),
+                  children: <Widget>[
+                    TileLayer(
+                      urlTemplate:
+                          'https://api.maptiler.com/maps/streets-v2/256/{z}/{x}/{y}.png?key={apiKey}',
+                      // Truyền khóa khi chạy: --dart-define=MAPTILER_KEY=xxxx
+                      additionalOptions: const <String, String>{
+                        'apiKey': String.fromEnvironment('MAPTILER_KEY'),
+                      },
+                      userAgentPackageName:
+                          'vn.edu.hcmunre.smart_travel_journal',
+                      maxNativeZoom: 19,
+                      tileProvider: widget.tileProvider,
+                      errorTileCallback: (tile, error, stackTrace) =>
+                          debugPrint('Tile ${tile.coordinates} lỗi: $error'),
+                    ),
+                    const JourneyPolylineLayer(),
+                    BlocBuilder<NotesCubit, NotesState>(
+                      buildWhen: (NotesState p, NotesState c) =>
+                          p.notes != c.notes ||
+                          p.categoryFilter != c.categoryFilter,
+                      builder: (BuildContext context, NotesState notes) =>
+                          NoteMarkerLayer(
+                        notes: notes.visibleNotes,
+                        onTap: (note) => showNoteDetailSheet(context, note),
+                      ),
+                    ),
 
-                  // Marker ghi chú: đặt trước lớp vị trí người dùng để chấm xanh nằm trên cùng.
-                  BlocBuilder<NotesCubit, NotesState>(
-                    buildWhen: (NotesState p, NotesState c) =>
-                        p.notes != c.notes ||
-                        p.categoryFilter != c.categoryFilter,
-                    builder: (BuildContext context, NotesState notes) =>
-                        NoteMarkerLayer(
-                      notes: notes.visibleNotes,
-                      onTap: (note) => showNoteDetailSheet(context, note),
-                    ),
-                  ),
-
-                  if (position != null && userLatLng != null) ...<Widget>[
-                    CircleLayer(
-                      circles: <CircleMarker>[
-                        CircleMarker(
-                          point: userLatLng,
-                          radius: position.accuracyMeters,
-                          useRadiusInMeter: true,
-                          color: const Color(0x222196F3),
-                          borderColor: const Color(0x662196F3),
-                          borderStrokeWidth: 1,
-                        ),
-                      ],
-                    ),
-                    MarkerLayer(
-                      markers: <Marker>[
-                        Marker(
-                          point: userLatLng,
-                          width: 22,
-                          height: 22,
-                          child: const _UserDot(),
-                        ),
-                      ],
-                    ),
-                  ],
-                  const RichAttributionWidget(
-                    attributions: <SourceAttribution>[
-                      TextSourceAttribution(
-                        '© MapTiler © OpenStreetMap contributors',
+                    if (position != null && userLatLng != null) ...<Widget>[
+                      CircleLayer(
+                        circles: <CircleMarker>[
+                          CircleMarker(
+                            point: userLatLng,
+                            radius: position.accuracyMeters,
+                            useRadiusInMeter: true,
+                            color: const Color(0x222196F3),
+                            borderColor: const Color(0x662196F3),
+                            borderStrokeWidth: 1,
+                          ),
+                        ],
+                      ),
+                      MarkerLayer(
+                        markers: <Marker>[
+                          Marker(
+                            point: userLatLng,
+                            width: 22,
+                            height: 22,
+                            child: const _UserDot(),
+                          ),
+                        ],
                       ),
                     ],
-                  ),
-                ],
-              ),
-              SafeArea(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    LocationStatusBanner(
-                      state: state,
-                      onRetry: () => context.read<LocationCubit>().locate(),
-                      onOpenSettings: (failure) => context
-                          .read<LocationCubit>()
-                          .openSettingsFor(failure),
+                    const RichAttributionWidget(
+                      attributions: <SourceAttribution>[
+                        TextSourceAttribution(
+                          '© MapTiler © OpenStreetMap contributors',
+                        ),
+                      ],
                     ),
-                    const CategoryFilterBar(),
                   ],
                 ),
-              ),
-            ],
-          ),
-          floatingActionButton: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              if (userLatLng != null) ...<Widget>[
-                FloatingActionButton.small(
-                  heroTag: 'add_note_here',
-                  tooltip: 'Ghi chú tại đây',
-                  onPressed: () => showNoteFormSheet(context, userLatLng),
-                  child: const Icon(Icons.edit_location_alt),
+                SafeArea(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      LocationStatusBanner(
+                        state: state,
+                        onRetry: () =>
+                            context.read<LocationCubit>().locate(),
+                        onOpenSettings: (failure) => context
+                            .read<LocationCubit>()
+                            .openSettingsFor(failure),
+                      ),
+                      const CategoryFilterBar(),
+                      const JourneyStatusCard(),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            floatingActionButton: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                BlocBuilder<JourneyBloc, JourneyState>(
+                  buildWhen: (JourneyState p, JourneyState c) =>
+                      p.status != c.status,
+                  builder: (BuildContext context, JourneyState js) {
+                    final bool recording =
+                        js.status == JourneyStatus.recording;
+                    final bool busy = js.status == JourneyStatus.starting ||
+                        js.status == JourneyStatus.stopping;
+                    return FloatingActionButton.small(
+                      heroTag: 'journey_toggle',
+                      tooltip: recording
+                          ? 'Kết thúc hành trình'
+                          : 'Bắt đầu hành trình',
+                      backgroundColor: recording ? Colors.red : null,
+                      foregroundColor: recording ? Colors.white : null,
+                      onPressed: busy
+                          ? null
+                          : () => context.read<JourneyBloc>().add(recording
+                              ? const JourneyStopRequested()
+                              : const JourneyStartRequested()),
+                      child: Icon(
+                        recording ? Icons.stop : Icons.directions_walk,
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 12),
-              ],
-              FloatingActionButton(
-                heroTag: 'recenter',
-                tooltip: 'Vị trí của tôi',
-                onPressed: () => context.read<LocationCubit>().recenter(),
-                child: Icon(
-                  state.followUser
-                      ? Icons.my_location
-                      : Icons.location_searching,
+                if (userLatLng != null) ...<Widget>[
+                  FloatingActionButton.small(
+                    heroTag: 'add_note_here',
+                    tooltip: 'Ghi chú tại đây',
+                    onPressed: () => showNoteFormSheet(context, userLatLng),
+                    child: const Icon(Icons.edit_location_alt),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                FloatingActionButton(
+                  heroTag: 'recenter',
+                  tooltip: 'Vị trí của tôi',
+                  onPressed: () =>
+                      context.read<LocationCubit>().recenter(),
+                  child: Icon(
+                    state.followUser
+                        ? Icons.my_location
+                        : Icons.location_searching,
+                  ),
                 ),
-              ),
-            ],
-          ),
-        );
-      },
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }
@@ -206,7 +264,8 @@ class _UserDot extends StatelessWidget {
       decoration: BoxDecoration(
         color: Color(0xFF2196F3),
         shape: BoxShape.circle,
-        border: Border.fromBorderSide(BorderSide(color: Colors.white, width: 3)),
+        border:
+            Border.fromBorderSide(BorderSide(color: Colors.white, width: 3)),
         boxShadow: <BoxShadow>[
           BoxShadow(color: Color(0x55000000), blurRadius: 4),
         ],

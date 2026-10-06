@@ -26,7 +26,14 @@ class JourneyRepositoryImpl implements JourneyRepository {
       return Left<Failure, T>(CacheFailure('$action: ${e.message}'));
     }
   }
-
+   @override
+  Future<Either<Failure, Unit>> discardActive(String journeyId) =>
+      _guard('Không hủy được hành trình', () async {
+        final Failure? bad = _checkActive(journeyId);
+        if (bad != null) return Left<Failure, Unit>(bad);
+        await _local.discardActive(journeyId);
+        return const Right<Failure, Unit>(unit);
+      });
   @override
   Future<Either<Failure, Journey>> start(Journey journey) =>
       _guard('Không bắt đầu được hành trình', () async {

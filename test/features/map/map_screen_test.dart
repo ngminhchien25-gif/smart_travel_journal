@@ -5,18 +5,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fpdart/fpdart.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:mocktail/mocktail.dart';
-import 'package:smart_travel_journal/features/notes/domain/services/note_image_service.dart';
-import 'package:smart_travel_journal/features/notes/domain/services/note_image_service.dart' show ImageSourceKind;
-import 'package:fpdart/fpdart.dart';
+
 import 'package:smart_travel_journal/core/error/failures.dart';
+import 'package:smart_travel_journal/features/journey/presentation/bloc/journey_bloc.dart';
+import 'package:smart_travel_journal/features/journey/presentation/bloc/journey_event.dart';
+import 'package:smart_travel_journal/features/journey/presentation/bloc/journey_state.dart';
 import 'package:smart_travel_journal/features/map_journal/domain/entities/geo_position.dart';
 import 'package:smart_travel_journal/features/map_journal/presentation/cubit/location_cubit.dart';
 import 'package:smart_travel_journal/features/map_journal/presentation/cubit/location_state.dart';
 import 'package:smart_travel_journal/features/map_journal/presentation/screens/map_screen.dart';
 import 'package:smart_travel_journal/features/notes/domain/entities/note.dart';
 import 'package:smart_travel_journal/features/notes/domain/entities/note_category.dart';
+import 'package:smart_travel_journal/features/notes/domain/services/note_image_service.dart';
 import 'package:smart_travel_journal/features/notes/presentation/cubit/notes_cubit.dart';
 import 'package:smart_travel_journal/features/notes/presentation/cubit/notes_state.dart';
 
@@ -25,16 +28,22 @@ class MockLocationCubit extends MockCubit<LocationState>
 
 class MockNotesCubit extends MockCubit<NotesState> implements NotesCubit {}
 
-final MemoryImage _blankTile = MemoryImage(base64Decode(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
-));
+class MockJourneyBloc extends MockBloc<JourneyEvent, JourneyState>
+    implements JourneyBloc {}
+
 class _NoopImageService implements NoteImageService {
   @override
   Future<Either<Failure, String?>> pick(ImageSourceKind source) async =>
       const Right<Failure, String?>(null);
+
   @override
   Future<void> delete(String path) async {}
 }
+
+final MemoryImage _blankTile = MemoryImage(base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+));
+
 class FakeTileProvider extends TileProvider {
   @override
   ImageProvider getImage(TileCoordinates coordinates, TileLayer options) =>
@@ -61,6 +70,7 @@ Note buildNote({
 void main() {
   late MockLocationCubit locationCubit;
   late MockNotesCubit notesCubit;
+  late MockJourneyBloc journeyBloc;
 
   final GeoPosition userPos = GeoPosition(
     latitude: 10.7769,
@@ -70,8 +80,9 @@ void main() {
   );
 
   setUpAll(() {
-    registerFallbackValue(NoteCategory.other);
-  });
+  registerFallbackValue(NoteCategory.other);
+  registerFallbackValue(const JourneyRestoreRequested());
+  }); 
 
   setUp(() {
     locationCubit = MockLocationCubit();
@@ -83,33 +94,39 @@ void main() {
 
     notesCubit = MockNotesCubit();
     when(() => notesCubit.setCategoryFilter(any())).thenReturn(null);
+
+    journeyBloc = MockJourneyBloc();
   });
 
   Future<void> pumpMap(
     WidgetTester tester,
     LocationState locationState, {
     NotesState notesState = const NotesState(),
+    JourneyState journeyState = const JourneyState(),
   }) async {
     whenListen(locationCubit, const Stream<LocationState>.empty(),
         initialState: locationState);
     whenListen(notesCubit, const Stream<NotesState>.empty(),
         initialState: notesState);
+    whenListen(journeyBloc, const Stream<JourneyState>.empty(),
+        initialState: journeyState);
 
     await tester.pumpWidget(
       MaterialApp(
         home: RepositoryProvider<NoteImageService>.value(
-        value: _NoopImageService(),
-        child: MultiBlocProvider(
-          providers: <BlocProvider<dynamic>>[
-            BlocProvider<LocationCubit>.value(value: locationCubit),
-            BlocProvider<NotesCubit>.value(value: notesCubit),
-          ],
-          child: MapScreen(tileProvider: FakeTileProvider()),
-        )
+          value: _NoopImageService(),
+          child: MultiBlocProvider(
+            providers: <BlocProvider<dynamic>>[
+              BlocProvider<LocationCubit>.value(value: locationCubit),
+              BlocProvider<NotesCubit>.value(value: notesCubit),
+              BlocProvider<JourneyBloc>.value(value: journeyBloc),
+            ],
+            child: MapScreen(tileProvider: FakeTileProvider()),
+          ),
         ),
       ),
     );
-    await tester.pump(); // onMapReady chạy ở frame đầu
+    await tester.pump();
   }
 
   group('bản đồ nền', () {
@@ -155,7 +172,6 @@ void main() {
         expect(layer.circles, isEmpty);
       }
 
-      // Lớp marker ghi chú luôn tồn tại nhưng rỗng khi chưa có ghi chú.
       final Iterable<MarkerLayer> markerLayers =
           tester.widgetList<MarkerLayer>(find.byType(MarkerLayer));
       for (final MarkerLayer layer in markerLayers) {
@@ -181,7 +197,6 @@ void main() {
     testWidgets('nút vị trí gọi recenter()', (tester) async {
       await pumpMap(tester, LocationState(position: userPos));
 
-      // Tìm theo tooltip vì có thêm nút nhỏ "Ghi chú tại đây" cùng kiểu.
       await tester.tap(find.byTooltip('Vị trí của tôi'));
       verify(() => locationCubit.recenter()).called(1);
     });
@@ -215,7 +230,6 @@ void main() {
         ),
       );
 
-      // Marker người dùng là chấm tròn; marker ghi chú dùng biểu tượng ghim.
       expect(find.byIcon(Icons.location_on), findsNWidgets(2));
     });
 
@@ -237,14 +251,14 @@ void main() {
     });
 
     testWidgets('chạm marker mở chi tiết ghi chú', (tester) async {
-    await pumpMap(
-      tester,
-      LocationState(position: userPos),
-      notesState: NotesState(
-      status: NotesStatus.success,
-      notes: <Note>[buildNote(title: 'Cà phê muối')],
-      ),
-    );
+      await pumpMap(
+        tester,
+        LocationState(position: userPos),
+        notesState: NotesState(
+          status: NotesStatus.success,
+          notes: <Note>[buildNote(title: 'Cà phê muối')],
+        ),
+      );
 
       await tester.tap(find.byKey(const ValueKey<String>('note_pin_n1')));
       await tester.pumpAndSettle(); 
@@ -258,7 +272,7 @@ void main() {
       await pumpMap(tester, LocationState(position: userPos));
 
       await tester.tap(find.byTooltip('Ghi chú tại đây'));
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
 
       expect(find.text('Ghi chú mới'), findsOneWidget);
       expect(find.text('10.77690, 106.70090'), findsOneWidget);
@@ -269,7 +283,6 @@ void main() {
       await pumpMap(tester, const LocationState());
 
       expect(find.byTooltip('Ghi chú tại đây'), findsNothing);
-      // Nút định vị vẫn còn.
       expect(find.byTooltip('Vị trí của tôi'), findsOneWidget);
     });
 
@@ -277,7 +290,7 @@ void main() {
       await pumpMap(tester, LocationState(position: userPos));
 
       await tester.longPress(find.byType(FlutterMap));
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
 
       expect(find.text('Ghi chú mới'), findsOneWidget);
     });
@@ -312,6 +325,68 @@ void main() {
       await tester.pump();
 
       verify(() => notesCubit.setCategoryFilter(null)).called(1);
+    });
+  });
+
+  group('hành trình', () {
+    testWidgets('nút hành trình gửi JourneyStartRequested', (tester) async {
+      await pumpMap(tester, LocationState(position: userPos));
+
+      await tester.tap(find.byTooltip('Bắt đầu hành trình'));
+      await tester.pump();
+
+      verify(() => journeyBloc.add(const JourneyStartRequested())).called(1);
+    });
+
+    testWidgets('đang ghi: nút đổi thành "Kết thúc" và gửi JourneyStopRequested',
+        (tester) async {
+      await pumpMap(
+        tester,
+        LocationState(position: userPos),
+        journeyState: const JourneyState(status: JourneyStatus.recording),
+      );
+
+      expect(find.byTooltip('Bắt đầu hành trình'), findsNothing);
+      await tester.tap(find.byTooltip('Kết thúc hành trình'));
+      await tester.pump();
+
+      verify(() => journeyBloc.add(const JourneyStopRequested())).called(1);
+    });
+
+    testWidgets('đang ghi: thẻ trạng thái hiện quãng đường và số điểm',
+        (tester) async {
+      await pumpMap(
+        tester,
+        LocationState(position: userPos),
+        journeyState: const JourneyState(
+          status: JourneyStatus.recording,
+          distanceM: 1250,
+          pointCount: 42,
+        ),
+      );
+
+      expect(find.text('Đang ghi'), findsOneWidget);
+      expect(find.text('1,25 km'), findsOneWidget);
+      expect(find.text('42 điểm'), findsOneWidget);
+    });
+
+    testWidgets('không ghi: không có thẻ trạng thái', (tester) async {
+      await pumpMap(tester, LocationState(position: userPos));
+
+      expect(find.text('Đang ghi'), findsNothing);
+    });
+
+    testWidgets('đang bắt đầu/đang lưu: nút bị vô hiệu hóa', (tester) async {
+      await pumpMap(
+        tester,
+        LocationState(position: userPos),
+        journeyState: const JourneyState(status: JourneyStatus.starting),
+      );
+
+      await tester.tap(find.byTooltip('Bắt đầu hành trình'));
+      await tester.pump();
+
+      verifyNever(() => journeyBloc.add(any()));
     });
   });
 }

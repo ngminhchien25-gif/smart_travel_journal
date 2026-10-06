@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../core/di/injection_container.dart';
+import '../features/journey/presentation/bloc/journey_bloc.dart';
+import '../features/journey/presentation/bloc/journey_event.dart';
 import '../features/map_journal/presentation/cubit/location_cubit.dart';
 import '../features/map_journal/presentation/screens/map_screen.dart';
 import '../features/notes/domain/services/note_image_service.dart';
@@ -22,6 +24,10 @@ class SmartTravelJournalApp extends StatelessWidget {
           ),
           BlocProvider<NotesCubit>(
             create: (_) => sl<NotesCubit>()..load(),
+          ),
+          BlocProvider<JourneyBloc>(
+            create: (_) =>
+                sl<JourneyBloc>()..add(const JourneyRestoreRequested()),
           ),
         ],
         child: MaterialApp(

@@ -5,7 +5,7 @@ import '../models/track_point_model.dart';
 
 abstract class JourneyLocalDataSource {
   Future<void> startJourney(JourneyModel journey);
-
+  Future<void> discardActive(String id);
   JourneyModel? getActiveJourney();
 
   Future<void> appendPoint(TrackPointModel point);
@@ -31,7 +31,13 @@ class JourneyLocalDataSourceImpl implements JourneyLocalDataSource {
 
   String? _activeId;
   bool _activeLoaded = false;
-
+  @override
+  Future<void> discardActive(String id) async {
+    await _journeys.delete(id);
+    _activeId = null;
+    _activeLoaded = true;
+    await _track.clear();
+  }
   @override
   JourneyModel? getActiveJourney() {
     if (!_activeLoaded) {

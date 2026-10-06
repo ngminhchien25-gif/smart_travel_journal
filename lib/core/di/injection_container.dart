@@ -2,7 +2,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:get_it/get_it.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-
+import '../../features/journey/journey_injection.dart';
 import '../../features/map_journal/map_journal_injection.dart';
 import '../../features/notes/notes_injection.dart';
 import '../network/dio_client.dart';
@@ -30,4 +30,5 @@ Future<void> configureDependencies() async {
   registerMapJournalDependencies(sl);
 
   await initNotes(sl);
+  await initJourney(sl);
 }
