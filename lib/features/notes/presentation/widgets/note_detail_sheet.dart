@@ -4,23 +4,33 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../domain/entities/note.dart';
 import '../cubit/notes_cubit.dart';
 import '../note_category_style.dart';
+import 'note_form_sheet.dart';
+import 'note_image_view.dart';
 
 Future<void> showNoteDetailSheet(BuildContext context, Note note) {
   final NotesCubit cubit = context.read<NotesCubit>();
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
-    builder: (_) => BlocProvider<NotesCubit>.value(
+    isScrollControlled: true,
+    builder: (BuildContext sheetContext) => BlocProvider<NotesCubit>.value(
       value: cubit,
-      child: NoteDetailSheet(note: note),
+      child: NoteDetailSheet(
+        note: note,
+        onEdit: () {
+          Navigator.of(sheetContext).pop();
+          showNoteEditSheet(context, note);
+        },
+      ),
     ),
   );
 }
 
 class NoteDetailSheet extends StatelessWidget {
-  const NoteDetailSheet({super.key, required this.note});
+  const NoteDetailSheet({super.key, required this.note, this.onEdit});
 
   final Note note;
+  final VoidCallback? onEdit;
 
   Future<void> _confirmDelete(BuildContext context) async {
     final NotesCubit cubit = context.read<NotesCubit>();
@@ -33,8 +43,14 @@ class NoteDetailSheet extends StatelessWidget {
         title: const Text('Xóa ghi chú?'),
         content: Text('"${note.title}" sẽ bị xóa.'),
         actions: <Widget>[
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Xóa')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Xóa'),
+          ),
         ],
       ),
     );
@@ -47,7 +63,7 @@ class NoteDetailSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
+    return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -58,7 +74,10 @@ class NoteDetailSheet extends StatelessWidget {
               Icon(note.category.icon, color: note.category.color),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(note.title, style: Theme.of(context).textTheme.titleLarge),
+                child: Text(
+                  note.title,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
               ),
             ],
           ),
@@ -66,34 +85,69 @@ class NoteDetailSheet extends StatelessWidget {
           Text(note.category.label, style: Theme.of(context).textTheme.bodySmall),
           if (note.rating != null) ...<Widget>[
             const SizedBox(height: 8),
-            Row(children: <Widget>[
-              for (int i = 1; i <= 5; i++)
-                Icon(i <= note.rating! ? Icons.star : Icons.star_border,
-                    size: 20, color: Colors.amber),
-            ]),
+            Row(
+              children: <Widget>[
+                for (int i = 1; i <= 5; i++)
+                  Icon(
+                    i <= note.rating! ? Icons.star : Icons.star_border,
+                    size: 20,
+                    color: Colors.amber,
+                  ),
+              ],
+            ),
+          ],
+          if (note.imagePaths.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 96,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: note.imagePaths.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (BuildContext ctx, int i) => GestureDetector(
+                  onTap: () => showImageViewer(ctx, note.imagePaths[i]),
+                  child: NoteImageView(path: note.imagePaths[i], size: 96),
+                ),
+              ),
+            ),
           ],
           if (note.content != null) ...<Widget>[
             const SizedBox(height: 12),
             Text(note.content!),
           ],
           const SizedBox(height: 12),
-          Row(children: <Widget>[
-            Icon(note.isPublic ? Icons.public : Icons.lock_outline, size: 16),
-            const SizedBox(width: 4),
-            Text(note.isPublic ? 'Công khai' : 'Riêng tư'),
-            const Spacer(),
-            Icon(note.isSynced ? Icons.cloud_done_outlined : Icons.cloud_off_outlined, size: 16),
-            const SizedBox(width: 4),
-            Text(note.isSynced ? 'Đã đồng bộ' : 'Chờ đồng bộ'),
-          ]),
+          Row(
+            children: <Widget>[
+              Icon(note.isPublic ? Icons.public : Icons.lock_outline, size: 16),
+              const SizedBox(width: 4),
+              Text(note.isPublic ? 'Công khai' : 'Riêng tư'),
+              const Spacer(),
+              Icon(
+                note.isSynced
+                    ? Icons.cloud_done_outlined
+                    : Icons.cloud_off_outlined,
+                size: 16,
+              ),
+              const SizedBox(width: 4),
+              Text(note.isSynced ? 'Đã đồng bộ' : 'Chờ đồng bộ'),
+            ],
+          ),
           const SizedBox(height: 16),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: () => _confirmDelete(context),
-              icon: const Icon(Icons.delete_outline),
-              label: const Text('Xóa'),
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: <Widget>[
+              if (onEdit != null)
+                TextButton.icon(
+                  onPressed: onEdit,
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('Sửa'),
+                ),
+              TextButton.icon(
+                onPressed: () => _confirmDelete(context),
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('Xóa'),
+              ),
+            ],
           ),
         ],
       ),

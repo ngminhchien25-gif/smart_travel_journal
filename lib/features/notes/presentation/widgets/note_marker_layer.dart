@@ -22,6 +22,7 @@ class NoteMarkerLayer extends StatelessWidget {
             height: 44,
             alignment: Alignment.topCenter,
             child: GestureDetector(
+              key: ValueKey<String>('note_pin_${n.id}'),
               onTap: () => onTap(n),
               child: _Pin(note: n),
             ),

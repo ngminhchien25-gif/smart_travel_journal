@@ -7,7 +7,10 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:mocktail/mocktail.dart';
-
+import 'package:smart_travel_journal/features/notes/domain/services/note_image_service.dart';
+import 'package:smart_travel_journal/features/notes/domain/services/note_image_service.dart' show ImageSourceKind;
+import 'package:fpdart/fpdart.dart';
+import 'package:smart_travel_journal/core/error/failures.dart';
 import 'package:smart_travel_journal/features/map_journal/domain/entities/geo_position.dart';
 import 'package:smart_travel_journal/features/map_journal/presentation/cubit/location_cubit.dart';
 import 'package:smart_travel_journal/features/map_journal/presentation/cubit/location_state.dart';
@@ -22,11 +25,16 @@ class MockLocationCubit extends MockCubit<LocationState>
 
 class MockNotesCubit extends MockCubit<NotesState> implements NotesCubit {}
 
-/// Ảnh PNG trong suốt 1x1, thay cho tile mạng.
 final MemoryImage _blankTile = MemoryImage(base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
 ));
-
+class _NoopImageService implements NoteImageService {
+  @override
+  Future<Either<Failure, String?>> pick(ImageSourceKind source) async =>
+      const Right<Failure, String?>(null);
+  @override
+  Future<void> delete(String path) async {}
+}
 class FakeTileProvider extends TileProvider {
   @override
   ImageProvider getImage(TileCoordinates coordinates, TileLayer options) =>
@@ -89,12 +97,15 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
-        home: MultiBlocProvider(
+        home: RepositoryProvider<NoteImageService>.value(
+        value: _NoopImageService(),
+        child: MultiBlocProvider(
           providers: <BlocProvider<dynamic>>[
             BlocProvider<LocationCubit>.value(value: locationCubit),
             BlocProvider<NotesCubit>.value(value: notesCubit),
           ],
           child: MapScreen(tileProvider: FakeTileProvider()),
+        )
         ),
       ),
     );
@@ -226,17 +237,17 @@ void main() {
     });
 
     testWidgets('chạm marker mở chi tiết ghi chú', (tester) async {
-      await pumpMap(
-        tester,
-        LocationState(position: userPos),
-        notesState: NotesState(
-          status: NotesStatus.success,
-          notes: <Note>[buildNote(title: 'Cà phê muối')],
-        ),
-      );
+    await pumpMap(
+      tester,
+      LocationState(position: userPos),
+      notesState: NotesState(
+      status: NotesStatus.success,
+      notes: <Note>[buildNote(title: 'Cà phê muối')],
+      ),
+    );
 
-      await tester.tap(find.byIcon(Icons.location_on));
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const ValueKey<String>('note_pin_n1')));
+      await tester.pumpAndSettle(); 
 
       expect(find.text('Cà phê muối'), findsOneWidget);
       expect(find.text('Xóa'), findsOneWidget);

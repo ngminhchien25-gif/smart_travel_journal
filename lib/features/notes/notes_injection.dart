@@ -1,5 +1,6 @@
 import 'package:get_it/get_it.dart';
-
+import 'data/services/note_image_service_impl.dart';
+import 'domain/services/note_image_service.dart';
 import 'data/datasources/note_local_data_source.dart';
 import 'data/notes_hive_setup.dart';
 import 'data/repositories/note_repository_impl.dart';
@@ -25,6 +26,7 @@ Future<void> initNotes(GetIt sl) async {
     ..registerLazySingleton(() => DeleteNote(sl()))
     ..registerLazySingleton(() => GetNotes(sl()))
     ..registerLazySingleton(() => GetNotesWithinRadius(sl()))
+    ..registerLazySingleton<NoteImageService>(NoteImageServiceImpl.new)
     ..registerFactory(() => NotesCubit(
           createNote: sl(),
           getNotes: sl(),

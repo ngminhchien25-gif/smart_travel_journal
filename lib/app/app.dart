@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../core/di/injection_container.dart';
 import '../features/map_journal/presentation/cubit/location_cubit.dart';
 import '../features/map_journal/presentation/screens/map_screen.dart';
+import '../features/notes/domain/services/note_image_service.dart';
 import '../features/notes/presentation/cubit/notes_cubit.dart';
 import 'theme/app_theme.dart';
 
@@ -12,20 +13,23 @@ class SmartTravelJournalApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MultiBlocProvider(
-      providers: <BlocProvider<dynamic>>[
-        BlocProvider<LocationCubit>(
-          create: (_) => sl<LocationCubit>()..locate(),
+    return RepositoryProvider<NoteImageService>(
+      create: (_) => sl<NoteImageService>(),
+      child: MultiBlocProvider(
+        providers: <BlocProvider<dynamic>>[
+          BlocProvider<LocationCubit>(
+            create: (_) => sl<LocationCubit>()..locate(),
+          ),
+          BlocProvider<NotesCubit>(
+            create: (_) => sl<NotesCubit>()..load(),
+          ),
+        ],
+        child: MaterialApp(
+          title: 'Diago',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light,
+          home: const MapScreen(),
         ),
-        BlocProvider<NotesCubit>(
-          create: (_) => sl<NotesCubit>()..load(),
-        ),
-      ],
-      child: MaterialApp(
-        title: 'Diago',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.light,
-        home: const MapScreen(),
       ),
     );
   }
