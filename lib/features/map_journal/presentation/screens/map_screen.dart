@@ -3,30 +3,24 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../../../core/map/app_tile_layer.dart';
 import '../../../journey/presentation/bloc/journey_bloc.dart';
 import '../../../journey/presentation/bloc/journey_event.dart';
 import '../../../journey/presentation/bloc/journey_state.dart';
+import '../../../journey/presentation/journey_format.dart';
+import '../../../journey/presentation/screens/journey_list_screen.dart';
 import '../../../journey/presentation/widgets/journey_polyline_layer.dart';
 import '../../../journey/presentation/widgets/journey_status_card.dart';
-
 import '../../../notes/presentation/cubit/notes_cubit.dart';
 import '../../../notes/presentation/cubit/notes_state.dart';
 import '../../../notes/presentation/widgets/category_filter_bar.dart';
 import '../../../notes/presentation/widgets/note_detail_sheet.dart';
 import '../../../notes/presentation/widgets/note_form_sheet.dart';
 import '../../../notes/presentation/widgets/note_marker_layer.dart';
-
 import '../../domain/entities/geo_position.dart';
 import '../cubit/location_cubit.dart';
 import '../cubit/location_state.dart';
 import '../widgets/location_status_banner.dart';
-
-String formatDistance(double distanceMeters) {
-  if (distanceMeters >= 1000) {
-    return '${(distanceMeters / 1000).toStringAsFixed(2)} km';
-  }
-  return '${distanceMeters.toStringAsFixed(0)} m';
-}
 
 class MapScreen extends StatefulWidget {
   const MapScreen({super.key, this.tileProvider});
@@ -57,6 +51,9 @@ class _MapScreenState extends State<MapScreen> {
     _mapController.move(LatLng(position.latitude, position.longitude), zoom);
     if (firstFix) context.read<LocationCubit>().markCentered();
   }
+
+  String? _activeJourneyId(BuildContext context) =>
+      context.read<JourneyBloc>().state.journey?.id;
 
   @override
   Widget build(BuildContext context) {
@@ -100,7 +97,11 @@ class _MapScreenState extends State<MapScreen> {
                     minZoom: 3,
                     maxZoom: 19,
                     onLongPress: (TapPosition _, LatLng point) =>
-                        showNoteFormSheet(context, point),
+                        showNoteFormSheet(
+                      context,
+                      point,
+                      journeyId: _activeJourneyId(context),
+                    ),
                     onMapReady: () {
                       _mapReady = true;
                       final LocationState current =
@@ -118,21 +119,10 @@ class _MapScreenState extends State<MapScreen> {
                     },
                   ),
                   children: <Widget>[
-                    TileLayer(
-                      urlTemplate:
-                          'https://api.maptiler.com/maps/streets-v2/256/{z}/{x}/{y}.png?key={apiKey}',
-                      // Truyền khóa khi chạy: --dart-define=MAPTILER_KEY=xxxx
-                      additionalOptions: const <String, String>{
-                        'apiKey': String.fromEnvironment('MAPTILER_KEY'),
-                      },
-                      userAgentPackageName:
-                          'vn.edu.hcmunre.smart_travel_journal',
-                      maxNativeZoom: 19,
-                      tileProvider: widget.tileProvider,
-                      errorTileCallback: (tile, error, stackTrace) =>
-                          debugPrint('Tile ${tile.coordinates} lỗi: $error'),
-                    ),
+                    buildAppTileLayer(tileProvider: widget.tileProvider),
+
                     const JourneyPolylineLayer(),
+
                     BlocBuilder<NotesCubit, NotesState>(
                       buildWhen: (NotesState p, NotesState c) =>
                           p.notes != c.notes ||
@@ -168,13 +158,8 @@ class _MapScreenState extends State<MapScreen> {
                         ],
                       ),
                     ],
-                    const RichAttributionWidget(
-                      attributions: <SourceAttribution>[
-                        TextSourceAttribution(
-                          '© MapTiler © OpenStreetMap contributors',
-                        ),
-                      ],
-                    ),
+
+                    buildAppAttribution(),
                   ],
                 ),
                 SafeArea(
@@ -183,8 +168,7 @@ class _MapScreenState extends State<MapScreen> {
                     children: <Widget>[
                       LocationStatusBanner(
                         state: state,
-                        onRetry: () =>
-                            context.read<LocationCubit>().locate(),
+                        onRetry: () => context.read<LocationCubit>().locate(),
                         onOpenSettings: (failure) => context
                             .read<LocationCubit>()
                             .openSettingsFor(failure),
@@ -199,6 +183,13 @@ class _MapScreenState extends State<MapScreen> {
             floatingActionButton: Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
+                FloatingActionButton.small(
+                  heroTag: 'journey_history',
+                  tooltip: 'Lịch sử hành trình',
+                  onPressed: () => openJourneyList(context),
+                  child: const Icon(Icons.history),
+                ),
+                const SizedBox(height: 12),
                 BlocBuilder<JourneyBloc, JourneyState>(
                   buildWhen: (JourneyState p, JourneyState c) =>
                       p.status != c.status,
@@ -230,7 +221,11 @@ class _MapScreenState extends State<MapScreen> {
                   FloatingActionButton.small(
                     heroTag: 'add_note_here',
                     tooltip: 'Ghi chú tại đây',
-                    onPressed: () => showNoteFormSheet(context, userLatLng),
+                    onPressed: () => showNoteFormSheet(
+                      context,
+                      userLatLng,
+                      journeyId: _activeJourneyId(context),
+                    ),
                     child: const Icon(Icons.edit_location_alt),
                   ),
                   const SizedBox(height: 12),
@@ -238,8 +233,7 @@ class _MapScreenState extends State<MapScreen> {
                 FloatingActionButton(
                   heroTag: 'recenter',
                   tooltip: 'Vị trí của tôi',
-                  onPressed: () =>
-                      context.read<LocationCubit>().recenter(),
+                  onPressed: () => context.read<LocationCubit>().recenter(),
                   child: Icon(
                     state.followUser
                         ? Icons.my_location

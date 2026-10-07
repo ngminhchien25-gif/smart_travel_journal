@@ -4,15 +4,19 @@ import 'package:latlong2/latlong.dart';
 
 import '../../domain/entities/note.dart';
 import '../../domain/entities/note_category.dart';
+import '../../domain/note_validator.dart';
 import '../../domain/services/note_image_service.dart';
 import '../../domain/usecases/create_note.dart';
-import '../../domain/note_validator.dart';
 import '../cubit/notes_cubit.dart';
 import '../note_category_style.dart';
 import 'note_image_view.dart';
 
-Future<void> showNoteFormSheet(BuildContext context, LatLng position) =>
-    _show(context, NoteFormSheet(position: position));
+Future<void> showNoteFormSheet(
+  BuildContext context,
+  LatLng position, {
+  String? journeyId,
+}) =>
+    _show(context, NoteFormSheet(position: position, journeyId: journeyId));
 
 Future<void> showNoteEditSheet(BuildContext context, Note note) =>
     _show(context, NoteFormSheet(position: note.position, note: note));
@@ -35,11 +39,18 @@ Future<void> _show(BuildContext context, Widget sheet) {
 }
 
 class NoteFormSheet extends StatefulWidget {
-  const NoteFormSheet({super.key, required this.position, this.note});
+  const NoteFormSheet({
+    super.key,
+    required this.position,
+    this.note,
+    this.journeyId,
+  });
 
   final LatLng position;
 
   final Note? note;
+
+  final String? journeyId;
 
   @override
   State<NoteFormSheet> createState() => _NoteFormSheetState();
@@ -122,7 +133,7 @@ class _NoteFormSheetState extends State<NoteFormSheet> {
     result.fold(
       (f) => setState(() => _error = f.message),
       (String? p) {
-        if (p == null) return; 
+        if (p == null) return;
         setState(() {
           _error = null;
           _images.add(p);
@@ -135,9 +146,9 @@ class _NoteFormSheetState extends State<NoteFormSheet> {
   void _removeImage(String path) {
     setState(() => _images.remove(path));
     if (_newlyPicked.remove(path)) {
-      _imageService.delete(path);
+      _imageService.delete(path); 
     } else {
-      _removedOriginals.add(path);
+      _removedOriginals.add(path); 
     }
   }
 
@@ -169,6 +180,7 @@ class _NoteFormSheetState extends State<NoteFormSheet> {
             isPublic: _isPublic,
             position: widget.position,
             imagePaths: List<String>.of(_images),
+            journeyId: widget.journeyId,
           ));
 
     if (!mounted) return;
@@ -206,6 +218,20 @@ class _NoteFormSheetState extends State<NoteFormSheet> {
               '${widget.position.longitude.toStringAsFixed(5)}',
               style: Theme.of(context).textTheme.bodySmall,
             ),
+            if (!_isEdit && widget.journeyId != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Row(
+                  children: <Widget>[
+                    const Icon(Icons.route, size: 14),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Sẽ gắn vào hành trình đang ghi',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
             const SizedBox(height: 12),
             TextField(
               controller: _title,

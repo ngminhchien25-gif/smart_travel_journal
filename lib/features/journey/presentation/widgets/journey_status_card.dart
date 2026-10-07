@@ -1,12 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-
+import '../journey_format.dart';
 import '../bloc/journey_bloc.dart';
 import '../bloc/journey_state.dart';
-
-String formatDistance(double meters) => meters < 1000
-    ? '${meters.round()} m'
-    : '${(meters / 1000).toStringAsFixed(2).replaceAll('.', ',')} km';
+export '../journey_format.dart' show formatDistance;
 
 class JourneyStatusCard extends StatelessWidget {
   const JourneyStatusCard({super.key});

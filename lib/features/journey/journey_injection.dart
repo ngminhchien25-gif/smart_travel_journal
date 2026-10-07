@@ -1,5 +1,5 @@
 import 'package:get_it/get_it.dart';
-
+import 'presentation/cubit/journeys_cubit.dart';
 import 'data/datasources/journey_local_data_source.dart';
 import 'data/journey_hive_setup.dart';
 import 'data/repositories/journey_repository_impl.dart';
@@ -34,6 +34,7 @@ Future<void> initJourney(GetIt sl) async {
     ..registerLazySingleton(() => GetActiveTrack(sl()))
     ..registerLazySingleton(() => GetJourneys(sl()))
     ..registerLazySingleton(() => DeleteJourney(sl()))
+    ..registerFactory(() => JourneysCubit(getJourneys: sl(), deleteJourney: sl()))
     ..registerFactory(() => JourneyBloc(
           tracker: sl(),
           startJourney: sl(),

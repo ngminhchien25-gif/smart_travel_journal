@@ -52,7 +52,9 @@ void main() {
 
   setUpAll(() {
     registerFallbackValue(const CreateNoteParams(
-      title: 'x', category: NoteCategory.other, position: LatLng(0, 0),
+      title: 'x',
+      category: NoteCategory.other,
+      position: LatLng(0, 0),
     ));
     registerFallbackValue(buildNote());
   });
@@ -69,6 +71,7 @@ void main() {
     WidgetTester tester, {
     Note? note,
     List<String> toPick = const <String>[],
+    String? journeyId,
   }) async {
     tester.view.physicalSize = const Size(800, 2000);
     tester.view.devicePixelRatio = 1;
@@ -84,6 +87,7 @@ void main() {
             body: NoteFormSheet(
               position: const LatLng(10.7769, 106.7009),
               note: note,
+              journeyId: journeyId,
             ),
           ),
         ),
@@ -126,7 +130,7 @@ void main() {
               as CreateNoteParams;
       expect(p.title, 'Quán A');
       expect(p.imagePaths, <String>['/data/note_images/a.jpg']);
-      expect(images.deleted, isEmpty); 
+      expect(images.deleted, isEmpty);
     });
 
     testWidgets('người dùng hủy chọn ảnh: không thêm gì', (tester) async {
@@ -167,6 +171,34 @@ void main() {
 
       expect(find.text('Tiêu đề không được để trống'), findsOneWidget);
       expect(images.deleted, isEmpty);
+    });
+
+    testWidgets('đang ghi hành trình: hiện gợi ý và create nhận journeyId',
+        (tester) async {
+      await pumpForm(tester, journeyId: 'j1');
+      expect(find.text('Sẽ gắn vào hành trình đang ghi'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField).first, 'Quán A');
+      await tapSave(tester);
+
+      final CreateNoteParams p =
+          verify(() => cubit.create(captureAny())).captured.single
+              as CreateNoteParams;
+      expect(p.journeyId, 'j1');
+    });
+
+    testWidgets('không có hành trình: không hiện gợi ý, journeyId null',
+        (tester) async {
+      await pumpForm(tester);
+      expect(find.text('Sẽ gắn vào hành trình đang ghi'), findsNothing);
+
+      await tester.enterText(find.byType(TextField).first, 'Quán A');
+      await tapSave(tester);
+
+      final CreateNoteParams p =
+          verify(() => cubit.create(captureAny())).captured.single
+              as CreateNoteParams;
+      expect(p.journeyId, isNull);
     });
   });
 
