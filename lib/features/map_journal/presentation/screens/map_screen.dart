@@ -17,6 +17,7 @@ import '../../../notes/presentation/widgets/category_filter_bar.dart';
 import '../../../notes/presentation/widgets/note_detail_sheet.dart';
 import '../../../notes/presentation/widgets/note_form_sheet.dart';
 import '../../../notes/presentation/widgets/note_marker_layer.dart';
+import '../../../recommendation/presentation/widgets/recommendation_sheet.dart';
 import '../../domain/entities/geo_position.dart';
 import '../cubit/location_cubit.dart';
 import '../cubit/location_state.dart';
@@ -34,6 +35,7 @@ class MapScreen extends StatefulWidget {
 class _MapScreenState extends State<MapScreen> {
   static const LatLng _fallbackCenter = LatLng(10.7769, 106.7009);
   static const double _firstFixZoom = 16;
+  static const double _focusZoom = 17;
 
   final MapController _mapController = MapController();
 
@@ -50,6 +52,11 @@ class _MapScreenState extends State<MapScreen> {
     final double zoom = firstFix ? _firstFixZoom : _mapController.camera.zoom;
     _mapController.move(LatLng(position.latitude, position.longitude), zoom);
     if (firstFix) context.read<LocationCubit>().markCentered();
+  }
+
+  void _focusOn(LatLng point) {
+    context.read<LocationCubit>().setFollowUser(follow: false);
+    _mapController.move(point, _focusZoom);
   }
 
   String? _activeJourneyId(BuildContext context) =>
@@ -218,6 +225,17 @@ class _MapScreenState extends State<MapScreen> {
                 ),
                 const SizedBox(height: 12),
                 if (userLatLng != null) ...<Widget>[
+                  FloatingActionButton.small(
+                    heroTag: 'recommend',
+                    tooltip: 'Gợi ý quanh đây',
+                    onPressed: () => showRecommendationSheet(
+                      context,
+                      origin: userLatLng,
+                      onSelect: _focusOn,
+                    ),
+                    child: const Icon(Icons.explore),
+                  ),
+                  const SizedBox(height: 12),
                   FloatingActionButton.small(
                     heroTag: 'add_note_here',
                     tooltip: 'Ghi chú tại đây',
