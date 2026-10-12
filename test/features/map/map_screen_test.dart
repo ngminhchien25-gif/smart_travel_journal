@@ -224,7 +224,7 @@ void main() {
             buildNote(
               id: '2',
               category: NoteCategory.food,
-              position: const LatLng(10.7779, 106.7019),
+              position: const LatLng(10.7779, 106.7009),
             ),
           ],
         ),

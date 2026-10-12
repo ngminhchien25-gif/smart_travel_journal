@@ -4,6 +4,29 @@ import 'package:flutter_map/flutter_map.dart';
 import '../../domain/entities/note.dart';
 import '../note_category_style.dart';
 
+const double notePinSize = 44;
+
+List<Marker> buildNoteMarkers(
+  List<Note> notes,
+  void Function(Note note) onTap,
+) {
+  return <Marker>[
+    for (final Note n in notes)
+      Marker(
+        key: ValueKey<String>('note_marker_${n.id}'),
+        point: n.position,
+        width: notePinSize,
+        height: notePinSize,
+        alignment: Alignment.topCenter,
+        child: GestureDetector(
+          key: ValueKey<String>('note_pin_${n.id}'),
+          onTap: () => onTap(n),
+          child: NotePin(note: n),
+        ),
+      ),
+  ];
+}
+
 class NoteMarkerLayer extends StatelessWidget {
   const NoteMarkerLayer({super.key, required this.notes, required this.onTap});
 
@@ -11,29 +34,12 @@ class NoteMarkerLayer extends StatelessWidget {
   final void Function(Note note) onTap;
 
   @override
-  Widget build(BuildContext context) {
-    return MarkerLayer(
-      markers: <Marker>[
-        for (final Note n in notes)
-          Marker(
-            key: ValueKey<String>(n.id),
-            point: n.position,
-            width: 44,
-            height: 44,
-            alignment: Alignment.topCenter,
-            child: GestureDetector(
-              key: ValueKey<String>('note_pin_${n.id}'),
-              onTap: () => onTap(n),
-              child: _Pin(note: n),
-            ),
-          ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) =>
+      MarkerLayer(markers: buildNoteMarkers(notes, onTap));
 }
 
-class _Pin extends StatelessWidget {
-  const _Pin({required this.note});
+class NotePin extends StatelessWidget {
+  const NotePin({super.key, required this.note});
 
   final Note note;
 
@@ -42,7 +48,7 @@ class _Pin extends StatelessWidget {
     return Stack(
       alignment: Alignment.topCenter,
       children: <Widget>[
-        Icon(Icons.location_on, size: 44, color: note.category.color),
+        Icon(Icons.location_on, size: notePinSize, color: note.category.color),
         Positioned(
           top: 8,
           child: Icon(note.category.icon, size: 16, color: Colors.white),

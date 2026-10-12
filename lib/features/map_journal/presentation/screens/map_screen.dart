@@ -16,7 +16,7 @@ import '../../../notes/presentation/cubit/notes_state.dart';
 import '../../../notes/presentation/widgets/category_filter_bar.dart';
 import '../../../notes/presentation/widgets/note_detail_sheet.dart';
 import '../../../notes/presentation/widgets/note_form_sheet.dart';
-import '../../../notes/presentation/widgets/note_marker_layer.dart';
+import '../../../notes/presentation/widgets/note_cluster_layer.dart';
 import '../../../recommendation/presentation/widgets/recommendation_sheet.dart';
 import '../../domain/entities/geo_position.dart';
 import '../cubit/location_cubit.dart';
@@ -135,7 +135,7 @@ class _MapScreenState extends State<MapScreen> {
                           p.notes != c.notes ||
                           p.categoryFilter != c.categoryFilter,
                       builder: (BuildContext context, NotesState notes) =>
-                          NoteMarkerLayer(
+                          NoteClusterLayer(
                         notes: notes.visibleNotes,
                         onTap: (note) => showNoteDetailSheet(context, note),
                       ),
