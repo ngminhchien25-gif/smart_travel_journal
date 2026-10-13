@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fpdart/fpdart.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:mocktail/mocktail.dart';
-
+import 'package:smart_travel_journal/features/notes/presentation/widgets/note_cluster_layer.dart';
 import 'package:smart_travel_journal/core/error/failures.dart';
 import 'package:smart_travel_journal/features/journey/presentation/bloc/journey_bloc.dart';
 import 'package:smart_travel_journal/features/journey/presentation/bloc/journey_event.dart';
@@ -213,7 +213,7 @@ void main() {
   });
 
   group('ghi chú trên bản đồ', () {
-    testWidgets('mỗi ghi chú hiện một marker', (tester) async {
+        testWidgets('mọi ghi chú được đưa vào lớp gom cụm', (tester) async {
       await pumpMap(
         tester,
         LocationState(position: userPos),
@@ -224,16 +224,20 @@ void main() {
             buildNote(
               id: '2',
               category: NoteCategory.food,
-              position: const LatLng(10.7779, 106.7009),
+              position: const LatLng(10.7799, 106.7009),
             ),
           ],
         ),
       );
+      await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.location_on), findsNWidgets(2));
+      final NoteClusterLayer layer =
+          tester.widget<NoteClusterLayer>(find.byType(NoteClusterLayer));
+      expect(layer.notes.map((Note n) => n.id), <String>['1', '2']);
     });
 
-    testWidgets('bộ lọc danh mục chỉ hiện ghi chú khớp', (tester) async {
+    testWidgets('bộ lọc danh mục: lớp gom cụm chỉ nhận ghi chú khớp',
+        (tester) async {
       await pumpMap(
         tester,
         LocationState(position: userPos),
@@ -246,8 +250,11 @@ void main() {
           ],
         ),
       );
+      await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.location_on), findsOneWidget);
+      final NoteClusterLayer layer =
+          tester.widget<NoteClusterLayer>(find.byType(NoteClusterLayer));
+      expect(layer.notes.map((Note n) => n.id), <String>['2']);
     });
 
     testWidgets('chạm marker mở chi tiết ghi chú', (tester) async {

@@ -8,7 +8,6 @@ import 'package:smart_travel_journal/features/notes/domain/entities/note_categor
 import 'package:smart_travel_journal/features/notes/presentation/widgets/note_cluster_layer.dart';
 
 const LatLng center = LatLng(10.7769, 106.7009);
-// ≈ 278 m = 118 px ở zoom 16: xa hơn bán kính gom 50 px, vẫn nằm trong màn hình.
 const LatLng north = LatLng(10.7794, 106.7009);
 const LatLng south = LatLng(10.7744, 106.7009);
 
@@ -44,6 +43,17 @@ Future<void> pumpLayer(
 
 Finder pin(String id) => find.byKey(ValueKey<String>('note_pin_$id'));
 
+/// Chạm rồi tua đồng hồ giả qua ngưỡng nhấn đúp của bản đồ.
+///
+/// FlutterMap giữ cuộc phân xử cử chỉ khoảng 300 ms sau lần chạm đầu để phân biệt chạm
+/// đơn với nhấn đúp; pumpAndSettle chỉ tua ~100 ms nên không đủ. Bước tua thứ hai dọn nốt
+/// các bộ đếm 250 ms của bản đồ, nếu không test sau sẽ báo "Timer is still pending".
+Future<void> tapPin(WidgetTester tester, String id) async {
+  await tester.tap(pin(id));
+  await tester.pump(const Duration(milliseconds: 350));
+  await tester.pump(const Duration(milliseconds: 500));
+}
+
 void main() {
   testWidgets('hai ghi chú xa nhau: hai ghim riêng, không có cụm', (tester) async {
     await pumpLayer(tester, <Note>[note('a', north), note('b', south)]);
@@ -75,8 +85,7 @@ void main() {
     Note? tapped;
     await pumpLayer(tester, <Note>[note('a', north)], onTap: (Note n) => tapped = n);
 
-    await tester.tap(pin('a'));
-    await tester.pump();
+    await tapPin(tester, 'a');
 
     expect(tapped?.id, 'a');
   });
@@ -107,8 +116,7 @@ void main() {
       <Note>[note('a', north, updatedAt: later)],
       onTap: (Note n) => tapped = n,
     );
-    await tester.tap(pin('a'));
-    await tester.pump();
+    await tapPin(tester, 'a');
 
     expect(tapped?.updatedAt, later);
   });
