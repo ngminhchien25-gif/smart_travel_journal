@@ -2,18 +2,16 @@ import hmac
 import json
 import os
 from typing import Annotated, Literal
-
 import httpx
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
-
+import logging
 from .picks import parse_picks
 
 load_dotenv()
-
-ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
-ANTHROPIC_VERSION = "2023-06-01"
+logger = logging.getLogger("diago.ai")
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 SYSTEM_PROMPT = (
     "Bạn là trợ lý gợi ý địa điểm cho ứng dụng nhật ký hành trình ở Việt Nam. "
@@ -84,10 +82,10 @@ async def health() -> dict[str, str]:
     dependencies=[Depends(require_app_key)],
 )
 async def recommend(body: RecommendIn) -> RecommendOut:
-    api_key = os.getenv("ANTHROPIC_API_KEY", "")
+    api_key = os.getenv("GEMINI_API_KEY", "")
     if not api_key:
         raise HTTPException(503, "Máy chủ chưa được cấu hình khóa AI")
-
+    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     user_content = json.dumps(
         {
             "time_slot": body.time_slot,
@@ -102,32 +100,35 @@ async def recommend(body: RecommendIn) -> RecommendOut:
     try:
         async with httpx.AsyncClient(timeout=30) as client:
             res = await client.post(
-                ANTHROPIC_URL,
+                GEMINI_URL.format(model=model),
                 headers={
-                    "x-api-key": api_key,
-                    "anthropic-version": ANTHROPIC_VERSION,
+                    "x-goog-api-key": api_key, 
                     "content-type": "application/json",
                 },
                 json={
-                    "model": os.getenv("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001"),
-                    "max_tokens": 1500,
-                    "temperature": 0.3,
-                    "system": SYSTEM_PROMPT,
-                    "messages": [{"role": "user", "content": user_content}],
+                    "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                    "contents": [{"role": "user", "parts": [{"text": user_content}]}],
+                    "generationConfig": {
+                        "responseMimeType": "application/json",
+                        "maxOutputTokens": 4096,
+                    },
                 },
             )
     except httpx.HTTPError as e:
+        logger.warning("Gemini request failed: %s", type(e).__name__)
         raise HTTPException(502, "Không gọi được dịch vụ AI") from e
 
     if res.status_code != 200:
-        # Không chuyển nguyên nội dung lỗi của nhà cung cấp ra cho ứng dụng.
+        logger.warning("Gemini HTTP %s", res.status_code)
         raise HTTPException(502, "Dịch vụ AI trả lỗi")
 
     try:
-        blocks = res.json().get("content", [])
-        text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+        candidates = res.json().get("candidates") or []
+        parts = (candidates[0].get("content") or {}).get("parts", []) if candidates else []
+        text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
         picks = parse_picks(text, {p.id for p in body.places}, body.top_k)
     except (ValueError, AttributeError) as e:  
+        logger.warning("Gemini output invalid: %s", e)
         raise HTTPException(502, "Phản hồi AI không hợp lệ") from e
 
     if not picks:
