@@ -54,6 +54,7 @@ class FakeLocal implements PlaceLocalDataSource {
 
 const LatLng origin = LatLng(10.7769, 106.7009);
 
+/// Địa điểm cách [origin] khoảng [meters] mét về phía bắc.
 PlaceModel place(String id, double meters) => PlaceModel(
       id: id,
       name: 'P$id',
@@ -111,19 +112,25 @@ void main() {
   });
 
   test('quá 24 giờ: tải lại', () async {
+    remote.result = <PlaceModel>[place('near', 100)];
     await near();
+    expect(remote.calls, 1);
+
     now = now.add(const Duration(hours: 25));
     await near();
+
     expect(remote.calls, 2);
   });
 
   test('forceRefresh: tải lại dù còn hạn', () async {
+    remote.result = <PlaceModel>[place('near', 100)];
     await near();
     await near(force: true);
     expect(remote.calls, 2);
   });
 
   test('vùng khác (bán kính khác hoặc xa hơn): tải riêng', () async {
+    remote.result = <PlaceModel>[place('near', 100)];
     await near(radius: 500);
     await near(radius: 1000);
     expect(remote.calls, 2);
@@ -182,11 +189,28 @@ void main() {
     expect(remote.calls, 2);
   });
 
-  test('vùng thật sự không có địa điểm: trả rỗng (không phải lỗi) và đánh dấu đã tải',
-      () async {
+  test(
+      'API trả danh sách rỗng: KHÔNG đánh dấu đã tải, lần sau thử lại '
+      '(tránh nhớ một lần tải hụt suốt 24 giờ)', () async {
     remote.result = <PlaceModel>[];
 
     expect(await near(), isEmpty);
+    expect(local.areas, isEmpty);
+
+    remote.result = <PlaceModel>[place('a', 100)];
+    expect((await near()).single.place.id, 'a');
+    expect(remote.calls, 2);
     expect(local.areas, hasLength(1));
+  });
+
+  test('có dữ liệu rồi mới đánh dấu: lần sau trong hạn dùng dữ liệu đã lưu', () async {
+    remote.result = <PlaceModel>[];
+    await near(); // rỗng, chưa đánh dấu
+    remote.result = <PlaceModel>[place('a', 100)];
+    await near(); // có dữ liệu, đánh dấu
+    expect(remote.calls, 2);
+
+    await near(); // trong hạn
+    expect(remote.calls, 2);
   });
 }

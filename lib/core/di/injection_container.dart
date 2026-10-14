@@ -2,14 +2,17 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:get_it/get_it.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+
 import '../../features/journey/journey_injection.dart';
 import '../../features/map_journal/map_journal_injection.dart';
 import '../../features/notes/notes_injection.dart';
+import '../../features/places/places_injection.dart';
+import '../../features/recommendation/recommendation_injection.dart';
 import '../network/dio_client.dart';
 import '../network/network_info.dart';
 import '../storage/hive_boxes.dart';
 import '../storage/token_storage.dart';
-import '../../features/recommendation/recommendation_injection.dart';
+
 final GetIt sl = GetIt.instance;
 
 Future<void> configureDependencies() async {
@@ -32,4 +35,5 @@ Future<void> configureDependencies() async {
   await initNotes(sl);
   await initJourney(sl);
   await initRecommendation(sl);
+  await initPlaces(sl);
 }

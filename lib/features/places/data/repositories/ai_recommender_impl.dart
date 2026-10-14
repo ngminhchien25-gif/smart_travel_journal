@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:fpdart/fpdart.dart';
 
 import '../../../../core/error/failures.dart';
@@ -57,14 +58,27 @@ class AiRecommenderImpl implements AiRecommender {
         ValidationFailure('Chưa cấu hình máy chủ AI (AI_PROXY_URL, AI_APP_KEY)'),
       );
     }
+
+    final Stopwatch watch = Stopwatch()..start();
+    if (kDebugMode) {
+      debugPrint('[ai] gửi ${context.places.length} địa điểm tới ${_config.normalizedBaseUrl}');
+    }
     try {
       final Response<dynamic> res = await _dio.post<dynamic>(
         '${_config.normalizedBaseUrl}/ai/recommend',
         data: buildAiRequestBody(context),
         options: Options(headers: <String, String>{'X-App-Key': _config.appKey}),
       );
-      return Right<Failure, List<AiPick>>(parseAiResponse(res.data));
+      final List<AiPick> picks = parseAiResponse(res.data);
+      if (kDebugMode) {
+        debugPrint('[ai] nhận ${picks.length} lựa chọn sau ${watch.elapsedMilliseconds} ms');
+      }
+      return Right<Failure, List<AiPick>>(picks);
     } on DioException catch (e) {
+      if (kDebugMode) {
+        debugPrint('[ai] lỗi ${e.type} sau ${watch.elapsedMilliseconds} ms: '
+            '${e.message} | ${e.error}');
+      }
       return Left<Failure, List<AiPick>>(_map(e));
     } on FormatException {
       return const Left<Failure, List<AiPick>>(
@@ -75,11 +89,19 @@ class AiRecommenderImpl implements AiRecommender {
 
   Failure _map(DioException e) {
     switch (e.type) {
+      case DioExceptionType.receiveTimeout:
+        return const NetworkFailure(
+          'Máy chủ AI phản hồi quá lâu. Hãy thử lại hoặc chọn bán kính nhỏ hơn',
+        );
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.sendTimeout:
-      case DioExceptionType.receiveTimeout:
       case DioExceptionType.connectionError:
-        return const NetworkFailure('Không kết nối được máy chủ AI');
+        return NetworkFailure(
+          kDebugMode
+              ? 'Không kết nối được máy chủ AI (debug: kiểm tra backend đang chạy '
+                  'và lệnh adb reverse tcp:8000 tcp:8000)'
+              : 'Không kết nối được máy chủ AI',
+        );
       case DioExceptionType.badResponse:
         switch (e.response?.statusCode) {
           case 401:

@@ -1,0 +1,67 @@
+import 'package:dio/dio.dart';
+import 'package:get_it/get_it.dart';
+import 'package:latlong2/latlong.dart';
+
+import 'data/ai_config.dart';
+import 'data/datasources/overpass_data_source.dart';
+import 'data/datasources/place_local_data_source.dart';
+import 'data/places_hive_setup.dart';
+import 'data/repositories/ai_recommender_impl.dart';
+import 'data/repositories/ai_suggestion_cache_impl.dart';
+import 'data/repositories/place_repository_impl.dart';
+import 'domain/repositories/ai_recommender.dart';
+import 'domain/repositories/ai_suggestion_cache.dart';
+import 'domain/repositories/place_repository.dart';
+import 'domain/usecases/get_ai_suggestions.dart';
+import 'presentation/cubit/ai_places_cubit.dart';
+
+Future<void> initPlaces(GetIt sl) async {
+  final boxes = await openPlacesBoxes();
+  const AiConfig aiConfig = AiConfig();
+
+  sl
+    ..registerLazySingleton<Dio>(
+      () => Dio(BaseOptions(
+        baseUrl: 'https://overpass-api.de/api/interpreter',
+        connectTimeout: const Duration(seconds: 10),
+        receiveTimeout: const Duration(seconds: 30),
+        headers: <String, String>{
+          'User-Agent': 'Diago/1.0 (vn.edu.hcmunre.smart_travel_journal)',
+        },
+      )),
+      instanceName: 'overpass',
+    )
+    ..registerLazySingleton<Dio>(
+      () => Dio(BaseOptions(
+        connectTimeout: const Duration(seconds: 10),
+        sendTimeout: const Duration(seconds: 10),
+        receiveTimeout: const Duration(seconds: 45),
+      )),
+      instanceName: 'ai',
+    )
+    ..registerLazySingleton<PlaceRemoteDataSource>(
+      () => OverpassDataSource(sl<Dio>(instanceName: 'overpass')),
+    )
+    ..registerLazySingleton<PlaceLocalDataSource>(
+      () => PlaceLocalDataSourceImpl(
+        placesBox: boxes.places,
+        areasBox: boxes.areas,
+      ),
+    )
+    ..registerLazySingleton<PlaceRepository>(
+      () => PlaceRepositoryImpl(sl(), sl()),
+    )
+    ..registerLazySingleton<AiRecommender>(
+      () => AiRecommenderImpl(sl<Dio>(instanceName: 'ai'), aiConfig),
+    )
+    ..registerLazySingleton<AiSuggestionCache>(
+      () => AiSuggestionCacheImpl(boxes.ai),
+    )
+    ..registerLazySingleton(() => GetAiSuggestions(sl(), sl(), sl(), sl()))
+    ..registerFactoryParam<AiPlacesCubit, LatLng, void>(
+      (LatLng origin, _) => AiPlacesCubit(
+        getAiSuggestions: sl(),
+        origin: origin,
+      ),
+    );
+}

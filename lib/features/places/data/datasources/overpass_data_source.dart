@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:fpdart/fpdart.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -56,6 +57,15 @@ String buildOverpassQuery({required LatLng center, required double radiusM}) {
       'out center $overpassMaxElements;';
 }
 
+String? overpassRuntimeError(dynamic json) {
+  if (json is! Map) return null;
+  final Object? remark = json['remark'];
+  if (remark is String && remark.toLowerCase().contains('runtime error')) {
+    return remark;
+  }
+  return null;
+}
+
 List<PlaceModel> parseOverpass(dynamic json, int fetchedAtMs) {
   final Object? elements = json is Map ? json['elements'] : null;
   if (elements is! List) {
@@ -70,7 +80,6 @@ List<PlaceModel> parseOverpass(dynamic json, int fetchedAtMs) {
     if (tagsRaw is! Map) continue;
     final Map<String, dynamic> tags = Map<String, dynamic>.from(tagsRaw);
 
-    // Ưu tiên tên tiếng Việt nếu có.
     final Object? rawName = tags['name:vi'] ?? tags['name'];
     final String name = rawName is String ? rawName.trim() : '';
     if (name.isEmpty) continue;
@@ -119,10 +128,26 @@ class OverpassDataSource implements PlaceRemoteDataSource {
         options: Options(contentType: Headers.formUrlEncodedContentType),
       );
       final dynamic body = res.data is String ? jsonDecode(res.data as String) : res.data;
-      return Right<Failure, List<PlaceModel>>(
-        parseOverpass(body, _clock().toUtc().millisecondsSinceEpoch),
-      );
+
+      final String? runtimeError = overpassRuntimeError(body);
+      if (runtimeError != null) {
+        if (kDebugMode) debugPrint('[places] Overpass báo lỗi truy vấn: $runtimeError');
+        return const Left<Failure, List<PlaceModel>>(
+          ServerFailure('Máy chủ dữ liệu địa điểm đang quá tải, thử lại sau'),
+        );
+      }
+
+      final List<PlaceModel> places =
+          parseOverpass(body, _clock().toUtc().millisecondsSinceEpoch);
+      if (kDebugMode) {
+        debugPrint('[places] Overpass trả ${places.length} địa điểm '
+            '(bán kính ${radiusM.round()} m)');
+      }
+      return Right<Failure, List<PlaceModel>>(places);
     } on DioException catch (e) {
+      if (kDebugMode) {
+        debugPrint('[places] Overpass lỗi ${e.type}: ${e.message} | ${e.error}');
+      }
       return Left<Failure, List<PlaceModel>>(_map(e));
     } on FormatException {
       return const Left<Failure, List<PlaceModel>>(

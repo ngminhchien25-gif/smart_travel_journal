@@ -4,6 +4,8 @@ import 'package:latlong2/latlong.dart';
 
 import '../../../../core/di/injection_container.dart';
 import '../../../notes/presentation/note_category_style.dart';
+import '../../../places/presentation/cubit/ai_places_cubit.dart';
+import '../../../places/presentation/widgets/ai_places_view.dart';
 import '../../domain/entities/recommendation.dart';
 import '../../domain/entities/recommendation_reason.dart';
 import '../cubit/recommendation_cubit.dart';
@@ -19,11 +21,35 @@ Future<void> showRecommendationSheet(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (BuildContext ctx) => BlocProvider<RecommendationCubit>(
-      create: (_) => sl<RecommendationCubit>()..load(origin),
+    builder: (BuildContext ctx) => MultiBlocProvider(
+      providers: <BlocProvider<dynamic>>[
+        BlocProvider<RecommendationCubit>(
+          create: (_) => sl<RecommendationCubit>()..load(origin),
+        ),
+        BlocProvider<AiPlacesCubit>(
+          create: (_) => sl<AiPlacesCubit>(param1: origin),
+        ),
+      ],
       child: SizedBox(
-        height: MediaQuery.of(ctx).size.height * 0.7,
-        child: RecommendationSheet(onSelect: onSelect),
+        height: MediaQuery.of(ctx).size.height * 0.75,
+        child: DefaultTabController(
+          length: 2,
+          child: Column(
+            children: <Widget>[
+              const TabBar(
+                tabs: <Widget>[Tab(text: 'Của bạn'), Tab(text: 'AI')],
+              ),
+              Expanded(
+                child: TabBarView(
+                  children: <Widget>[
+                    RecommendationSheet(onSelect: onSelect),
+                    AiPlacesView(onSelect: onSelect),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     ),
   );

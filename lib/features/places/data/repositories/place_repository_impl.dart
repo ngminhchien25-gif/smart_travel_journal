@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:fpdart/fpdart.dart';
 import 'package:hive/hive.dart';
 import 'package:latlong2/latlong.dart';
@@ -55,9 +56,12 @@ class PlaceRepositoryImpl implements PlaceRepository {
         final List<PlaceModel>? fetched = r.rightOrNull;
         if (fetched == null) {
           remoteFailure = r.leftOrNull;
+          if (kDebugMode) debugPrint('[places] tải lỗi: ${remoteFailure?.message}');
         } else {
           await _local.upsertAll(fetched);
-          await _local.markAreaFetched(areaKey, nowMs);
+          if (fetched.isNotEmpty) {
+            await _local.markAreaFetched(areaKey, nowMs);
+          }
         }
       }
 
@@ -68,6 +72,10 @@ class PlaceRepositoryImpl implements PlaceRepository {
         origin,
         radiusM,
       );
+      if (kDebugMode) {
+        debugPrint('[places] trả ${nearby.length} địa điểm trong ${radiusM.round()} m '
+            '(vùng $areaKey, ${fresh && !forceRefresh ? "dùng dữ liệu đã lưu" : "vừa tải"})');
+      }
 
       if (nearby.isEmpty && remoteFailure != null) {
         return Left<Failure, List<PlaceDistance>>(remoteFailure);
