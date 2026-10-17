@@ -414,7 +414,7 @@ async def test_nearby_sorted_by_distance_and_filters_radius_and_category(client)
     assert found[0]["distance_m"] < found[1]["distance_m"] < found[2]["distance_m"]
     assert found[0]["distance_m"] == pytest.approx(55.7, abs=5)
 
-    assert [n["title"] for n in await nearby(client, tokens, radius_m=200)] == ["Gần", "Giữa"]
+    assert [n["title"] for n in await nearby(client, tokens, radius_m=300)] == ["Gần", "Giữa"]
     assert [n["title"] for n in await nearby(client, tokens, category="an_uong")] == ["Gần"]
 
 

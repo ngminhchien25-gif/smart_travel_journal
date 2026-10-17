@@ -1,18 +1,20 @@
-import hmac
 import json
+import logging
 import os
+from contextlib import asynccontextmanager
 from typing import Annotated, Literal
+
 import httpx
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
-import logging
-from .picks import parse_picks
-from contextlib import asynccontextmanager
+
 from .config import get_settings
 from .db import create_pool
+from .picks import parse_picks
 from .routers import auth, notes, sync
 from .security import require_user_or_app_key
+
 load_dotenv()
 logger = logging.getLogger("diago.ai")
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -36,9 +38,9 @@ Category = Literal["an_uong", "ca_phe", "tham_quan", "luu_tru", "mua_sam", "khac
 TimeSlotName = Literal["morning", "noon", "afternoon", "evening", "night"]
 Preference = Annotated[float, Field(ge=0, le=1)]
 
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Cơ sở dữ liệu là tùy chọn: chưa đặt DATABASE_URL thì chỉ có phần AI chạy như cũ.
     settings = get_settings()
     app.state.pool = await create_pool(settings.database_url) if settings.database_url else None
     try:
@@ -49,9 +51,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Diago API", lifespan=lifespan)
-app.include_router(auth.router)
-app.include_router(sync.router)
-app.include_router(notes.router)
+v1 = APIRouter(prefix="/api/v1")
 
 
 class PlaceIn(BaseModel):
@@ -79,23 +79,17 @@ class RecommendOut(BaseModel):
     items: list[PickOut]
 
 
-def require_app_key(x_app_key: str | None = Header(default=None)) -> None:
-    secret = os.getenv("APP_SHARED_SECRET", "")
-    if not secret:
-        # Đóng theo mặc định: chưa cấu hình thì không phục vụ.
-        raise HTTPException(503, "Máy chủ chưa được cấu hình")
-    if x_app_key is None or not hmac.compare_digest(
-        x_app_key.encode(), secret.encode()
-    ):
-        raise HTTPException(401, "Khóa ứng dụng không hợp lệ")
-
-
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
 @app.post(
+    "/ai/recommend",
+    response_model=RecommendOut,
+    dependencies=[Depends(require_user_or_app_key)],
+)
+@v1.post(
     "/ai/recommend",
     response_model=RecommendOut,
     dependencies=[Depends(require_user_or_app_key)],
@@ -121,7 +115,7 @@ async def recommend(body: RecommendIn) -> RecommendOut:
             res = await client.post(
                 GEMINI_URL.format(model=model),
                 headers={
-                    "x-goog-api-key": api_key, 
+                    "x-goog-api-key": api_key,
                     "content-type": "application/json",
                 },
                 json={
@@ -146,7 +140,7 @@ async def recommend(body: RecommendIn) -> RecommendOut:
         parts = (candidates[0].get("content") or {}).get("parts", []) if candidates else []
         text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
         picks = parse_picks(text, {p.id for p in body.places}, body.top_k)
-    except (ValueError, AttributeError) as e:  
+    except (ValueError, AttributeError) as e:
         logger.warning("Gemini output invalid: %s", e)
         raise HTTPException(502, "Phản hồi AI không hợp lệ") from e
 
@@ -156,3 +150,9 @@ async def recommend(body: RecommendIn) -> RecommendOut:
     return RecommendOut(
         items=[PickOut(place_id=p.place_id, score=p.score, reason=p.reason) for p in picks]
     )
+
+
+v1.include_router(auth.router)
+v1.include_router(sync.router)
+v1.include_router(notes.router)
+app.include_router(v1)

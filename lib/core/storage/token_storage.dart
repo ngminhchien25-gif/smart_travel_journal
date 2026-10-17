@@ -1,4 +1,5 @@
 import 'package:hive/hive.dart';
+
 abstract interface class TokenStorage {
   Future<String?> readAccessToken();
   Future<String?> readRefreshToken();
@@ -7,6 +8,8 @@ abstract interface class TokenStorage {
     required String refreshToken,
   });
   Future<void> clear();
+
+  Stream<bool> watchHasSession();
 }
 
 class HiveTokenStorage implements TokenStorage {
@@ -36,4 +39,10 @@ class HiveTokenStorage implements TokenStorage {
 
   @override
   Future<void> clear() => _box.deleteAll(<String>[_accessKey, _refreshKey]);
+
+  @override
+  Stream<bool> watchHasSession() => _box
+      .watch()
+      .map((_) => _box.get(_accessKey) != null && _box.get(_refreshKey) != null)
+      .distinct();
 }

@@ -15,6 +15,15 @@ abstract class NoteLocalDataSource {
   Future<void> removeOperation(dynamic key);
 
   Future<int> reconcileQueue();
+
+  // ---- Dùng cho đồng bộ ----
+
+  /// Thao tác chờ gửi kèm khóa Hive, theo thứ tự tạo.
+  Map<dynamic, SyncOperationModel> pendingOperationEntries();
+  Future<void> removeOperations(Iterable<dynamic> keys);
+  Future<void> removeOperationsFor(String noteId);
+
+  Future<void> clearAll();
 }
 
 class NoteLocalDataSourceImpl implements NoteLocalDataSource {
@@ -38,6 +47,7 @@ class NoteLocalDataSourceImpl implements NoteLocalDataSource {
 
   @override
   List<NoteModel> getAllNotes() => _notes.values.toList();
+
   @override
   Future<void> putNoteWithOperation(
     NoteModel note,
@@ -75,5 +85,30 @@ class NoteLocalDataSourceImpl implements NoteLocalDataSource {
       added++;
     }
     return added;
+  }
+
+  @override
+  Map<dynamic, SyncOperationModel> pendingOperationEntries() =>
+      <dynamic, SyncOperationModel>{
+        for (final dynamic k in _queue.keys) k: _queue.get(k)!,
+      };
+
+  @override
+  Future<void> removeOperations(Iterable<dynamic> keys) =>
+      _queue.deleteAll(keys);
+
+  @override
+  Future<void> removeOperationsFor(String noteId) {
+    final List<dynamic> keys = <dynamic>[
+      for (final dynamic k in _queue.keys)
+        if (_queue.get(k)?.noteId == noteId) k,
+    ];
+    return _queue.deleteAll(keys);
+  }
+
+  @override
+  Future<void> clearAll() async {
+    await _queue.clear();
+    await _notes.clear();
   }
 }
