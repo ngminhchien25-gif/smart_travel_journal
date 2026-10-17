@@ -8,7 +8,11 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 import logging
 from .picks import parse_picks
-
+from contextlib import asynccontextmanager
+from .config import get_settings
+from .db import create_pool
+from .routers import auth, notes, sync
+from .security import require_user_or_app_key
 load_dotenv()
 logger = logging.getLogger("diago.ai")
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -32,7 +36,22 @@ Category = Literal["an_uong", "ca_phe", "tham_quan", "luu_tru", "mua_sam", "khac
 TimeSlotName = Literal["morning", "noon", "afternoon", "evening", "night"]
 Preference = Annotated[float, Field(ge=0, le=1)]
 
-app = FastAPI(title="Diago API")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Cơ sở dữ liệu là tùy chọn: chưa đặt DATABASE_URL thì chỉ có phần AI chạy như cũ.
+    settings = get_settings()
+    app.state.pool = await create_pool(settings.database_url) if settings.database_url else None
+    try:
+        yield
+    finally:
+        if app.state.pool is not None:
+            await app.state.pool.close()
+
+
+app = FastAPI(title="Diago API", lifespan=lifespan)
+app.include_router(auth.router)
+app.include_router(sync.router)
+app.include_router(notes.router)
 
 
 class PlaceIn(BaseModel):
@@ -79,7 +98,7 @@ async def health() -> dict[str, str]:
 @app.post(
     "/ai/recommend",
     response_model=RecommendOut,
-    dependencies=[Depends(require_app_key)],
+    dependencies=[Depends(require_user_or_app_key)],
 )
 async def recommend(body: RecommendIn) -> RecommendOut:
     api_key = os.getenv("GEMINI_API_KEY", "")
