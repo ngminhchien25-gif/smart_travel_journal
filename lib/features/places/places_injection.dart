@@ -14,7 +14,13 @@ import 'domain/repositories/ai_suggestion_cache.dart';
 import 'domain/repositories/place_repository.dart';
 import 'domain/usecases/get_ai_suggestions.dart';
 import 'presentation/cubit/ai_places_cubit.dart';
+const String _overpassFallbackRaw = String.fromEnvironment('OVERPASS_FALLBACK_URLS');
 
+List<String> _parseUrls(String raw) => raw
+    .split(',')
+    .map((String s) => s.trim())
+    .where((String s) => s.isNotEmpty)
+    .toList();
 Future<void> initPlaces(GetIt sl) async {
   final boxes = await openPlacesBoxes();
   const AiConfig aiConfig = AiConfig();
@@ -40,7 +46,13 @@ Future<void> initPlaces(GetIt sl) async {
       instanceName: 'ai',
     )
     ..registerLazySingleton<PlaceRemoteDataSource>(
-      () => OverpassDataSource(sl<Dio>(instanceName: 'overpass')),
+      () => OverpassDataSource(
+        sl<Dio>(instanceName: 'overpass'),
+        fallbackEndpoints: _parseUrls(_overpassFallbackRaw),
+        retryPrimaryOnce: true,
+        retryDelay: const Duration(milliseconds: 1500),
+        attemptTimeout: const Duration(seconds: 15),
+      ),
     )
     ..registerLazySingleton<PlaceLocalDataSource>(
       () => PlaceLocalDataSourceImpl(

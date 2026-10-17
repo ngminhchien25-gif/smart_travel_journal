@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
-
+import '../../../sync/presentation/widgets/sync_status_bar.dart';
 import '../../../../core/map/app_tile_layer.dart';
 import '../../../journey/presentation/bloc/journey_bloc.dart';
 import '../../../journey/presentation/bloc/journey_event.dart';
@@ -182,6 +182,7 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                       const CategoryFilterBar(),
                       const JourneyStatusCard(),
+                      const SyncStatusBar(),  
                     ],
                   ),
                 ),

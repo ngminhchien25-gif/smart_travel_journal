@@ -1,5 +1,5 @@
 import 'dart:convert';
-
+import '../../helpers/auth_sync_test_providers.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -120,6 +120,7 @@ void main() {
               BlocProvider<LocationCubit>.value(value: locationCubit),
               BlocProvider<NotesCubit>.value(value: notesCubit),
               BlocProvider<JourneyBloc>.value(value: journeyBloc),
+              ...authSyncProviders(),
             ],
             child: MapScreen(tileProvider: FakeTileProvider()),
           ),

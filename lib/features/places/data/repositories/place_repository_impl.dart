@@ -48,6 +48,7 @@ class PlaceRepositoryImpl implements PlaceRepository {
           fetchedAt != null && nowMs - fetchedAt < areaTtl.inMilliseconds;
 
       Failure? remoteFailure;
+      String source = fresh && !forceRefresh ? 'dùng dữ liệu đã lưu' : 'vừa tải';
       if (forceRefresh || !fresh) {
         final Either<Failure, List<PlaceModel>> r = await _remote.fetchNearby(
           center: center,
@@ -56,6 +57,7 @@ class PlaceRepositoryImpl implements PlaceRepository {
         final List<PlaceModel>? fetched = r.rightOrNull;
         if (fetched == null) {
           remoteFailure = r.leftOrNull;
+          source = 'tải lỗi, dùng dữ liệu cũ';
           if (kDebugMode) debugPrint('[places] tải lỗi: ${remoteFailure?.message}');
         } else {
           await _local.upsertAll(fetched);
@@ -74,7 +76,7 @@ class PlaceRepositoryImpl implements PlaceRepository {
       );
       if (kDebugMode) {
         debugPrint('[places] trả ${nearby.length} địa điểm trong ${radiusM.round()} m '
-            '(vùng $areaKey, ${fresh && !forceRefresh ? "dùng dữ liệu đã lưu" : "vừa tải"})');
+            '(vùng $areaKey, $source)');
       }
 
       if (nearby.isEmpty && remoteFailure != null) {

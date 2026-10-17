@@ -108,32 +108,88 @@ List<PlaceModel> parseOverpass(dynamic json, int fetchedAtMs) {
 }
 
 class OverpassDataSource implements PlaceRemoteDataSource {
-  OverpassDataSource(this._dio, {DateTime Function()? clock})
-      : _clock = clock ?? DateTime.now;
+  OverpassDataSource(
+    this._dio, {
+    this.fallbackEndpoints = const <String>[],
+    this.retryPrimaryOnce = false,
+    this.retryDelay = Duration.zero,
+    this.attemptTimeout,
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
 
   final Dio _dio;
   final DateTime Function() _clock;
+
+  /// Địa chỉ đầy đủ của các máy chủ Overpass dự phòng, thử lần lượt khi máy chủ chính
+  /// quá tải. Mặc định rỗng (không thử lại), nên hành vi cũ không đổi.
+  final List<String> fallbackEndpoints;
+
+  /// Thử lại máy chủ chính một lần nữa trước khi sang máy chủ dự phòng.
+  final bool retryPrimaryOnce;
+
+  /// Chờ trước mỗi lần thử lại, để không dồn dập vào máy chủ đang quá tải.
+  final Duration retryDelay;
+
+  /// Thời gian chờ phản hồi cho MỖI lần thử (null: dùng mặc định của Dio).
+  final Duration? attemptTimeout;
 
   @override
   Future<Either<Failure, List<PlaceModel>>> fetchNearby({
     required LatLng center,
     required double radiusM,
   }) async {
+    final String query = buildOverpassQuery(center: center, radiusM: radiusM);
+    // '' = baseUrl của Dio; địa chỉ đầy đủ sẽ ghi đè baseUrl.
+    final List<String> urls = <String>[
+      '',
+      if (retryPrimaryOnce) '',
+      ...fallbackEndpoints,
+    ];
+
+    late Either<Failure, List<PlaceModel>> last;
+    for (int i = 0; i < urls.length; i++) {
+      if (i > 0 && retryDelay > Duration.zero) {
+        await Future<void>.delayed(retryDelay);
+      }
+      final ({Either<Failure, List<PlaceModel>> result, bool retryable}) a =
+          await _attempt(urls[i], query, radiusM);
+      last = a.result;
+      // Thành công, hoặc lỗi mà thử máy chủ khác cũng không giúp gì: dừng.
+      if (a.result.isRight() || !a.retryable) return a.result;
+      if (kDebugMode && i < urls.length - 1) {
+        debugPrint('[places] thử lại lần ${i + 2}/${urls.length}');
+      }
+    }
+    return last;
+  }
+
+  Future<({Either<Failure, List<PlaceModel>> result, bool retryable})> _attempt(
+    String url,
+    String query,
+    double radiusM,
+  ) async {
     try {
       final Response<dynamic> res = await _dio.post<dynamic>(
-        '',
-        data: <String, String>{
-          'data': buildOverpassQuery(center: center, radiusM: radiusM),
-        },
-        options: Options(contentType: Headers.formUrlEncodedContentType),
+        url,
+        data: <String, String>{'data': query},
+        options: Options(
+          contentType: Headers.formUrlEncodedContentType,
+          receiveTimeout: attemptTimeout,
+        ),
       );
-      final dynamic body = res.data is String ? jsonDecode(res.data as String) : res.data;
+      final dynamic body =
+          res.data is String ? jsonDecode(res.data as String) : res.data;
 
       final String? runtimeError = overpassRuntimeError(body);
       if (runtimeError != null) {
-        if (kDebugMode) debugPrint('[places] Overpass báo lỗi truy vấn: $runtimeError');
-        return const Left<Failure, List<PlaceModel>>(
-          ServerFailure('Máy chủ dữ liệu địa điểm đang quá tải, thử lại sau'),
+        if (kDebugMode) {
+          debugPrint('[places] Overpass báo lỗi truy vấn: $runtimeError');
+        }
+        return (
+          result: const Left<Failure, List<PlaceModel>>(
+            ServerFailure('Máy chủ dữ liệu địa điểm đang quá tải, thử lại sau'),
+          ),
+          retryable: true,
         );
       }
 
@@ -143,16 +199,35 @@ class OverpassDataSource implements PlaceRemoteDataSource {
         debugPrint('[places] Overpass trả ${places.length} địa điểm '
             '(bán kính ${radiusM.round()} m)');
       }
-      return Right<Failure, List<PlaceModel>>(places);
+      return (result: Right<Failure, List<PlaceModel>>(places), retryable: false);
     } on DioException catch (e) {
       if (kDebugMode) {
         debugPrint('[places] Overpass lỗi ${e.type}: ${e.message} | ${e.error}');
       }
-      return Left<Failure, List<PlaceModel>>(_map(e));
+      return (result: Left<Failure, List<PlaceModel>>(_map(e)), retryable: _isTransient(e));
     } on FormatException {
-      return const Left<Failure, List<PlaceModel>>(
-        ServerFailure('Dữ liệu địa điểm không hợp lệ'),
+      return (
+        result: const Left<Failure, List<PlaceModel>>(
+          ServerFailure('Dữ liệu địa điểm không hợp lệ'),
+        ),
+        retryable: false,
       );
+    }
+  }
+
+  /// Lỗi tạm thời (mạng, quá tải) mới đáng thử lại; 4xx khác thì thử lại cũng vô ích.
+  bool _isTransient(DioException e) {
+    switch (e.type) {
+      case DioExceptionType.connectionTimeout:
+      case DioExceptionType.sendTimeout:
+      case DioExceptionType.receiveTimeout:
+      case DioExceptionType.connectionError:
+        return true;
+      case DioExceptionType.badResponse:
+        const Set<int> transient = <int>{429, 500, 502, 503, 504};
+        return transient.contains(e.response?.statusCode);
+      default:
+        return false;
     }
   }
 
