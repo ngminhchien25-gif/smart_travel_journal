@@ -22,7 +22,7 @@ import 'package:smart_travel_journal/features/notes/domain/entities/note_categor
 import 'package:smart_travel_journal/features/notes/domain/services/note_image_service.dart';
 import 'package:smart_travel_journal/features/notes/presentation/cubit/notes_cubit.dart';
 import 'package:smart_travel_journal/features/notes/presentation/cubit/notes_state.dart';
-
+import '../../helpers/directions_test_providers.dart';
 class MockLocationCubit extends MockCubit<LocationState>
     implements LocationCubit {}
 
@@ -121,6 +121,7 @@ void main() {
               BlocProvider<NotesCubit>.value(value: notesCubit),
               BlocProvider<JourneyBloc>.value(value: journeyBloc),
               ...authSyncProviders(),
+              directionsProvider(),
             ],
             child: MapScreen(tileProvider: FakeTileProvider()),
           ),

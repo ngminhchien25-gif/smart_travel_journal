@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -21,6 +22,7 @@ class AuthSyncCoordinator extends StatelessWidget {
         BlocListener<AuthCubit, AuthState>(
           listenWhen: (AuthState p, AuthState c) => p.status != c.status,
           listener: (BuildContext context, AuthState s) {
+            if (kDebugMode) debugPrint('[sync] AuthCubit đổi trạng thái: ${s.status.name}');
             context
                 .read<SyncCubit>()
                 .setSignedIn(s.status == AuthStatus.authenticated);

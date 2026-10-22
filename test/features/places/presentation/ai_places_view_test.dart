@@ -67,7 +67,7 @@ void main() {
   Future<void> pumpView(
     WidgetTester tester,
     AiPlacesState state, {
-    void Function(LatLng)? onSelect,
+    void Function(AiSuggestion)? onSelectPlace,
   }) async {
     whenListen(cubit, const Stream<AiPlacesState>.empty(), initialState: state);
     await tester.pumpWidget(MaterialApp(
@@ -83,7 +83,7 @@ void main() {
                         BlocProvider<AiPlacesCubit>.value(value: cubit),
                         BlocProvider<NotesCubit>.value(value: notes),
                       ],
-                      child: AiPlacesView(onSelect: onSelect ?? (_) {}),
+                      child: AiPlacesView(onSelectPlace: onSelectPlace ?? (_) {}),
                     ),
                   ),
                 ),
@@ -169,22 +169,35 @@ void main() {
       verify(() => cubit.generate(forceRefresh: true)).called(1);
     });
 
-    testWidgets('chạm thẻ: đóng view và báo vị trí địa điểm', (tester) async {
-      LatLng? selected;
+    testWidgets('chạm thẻ: đóng view và báo địa điểm được chọn', (tester) async {
+      AiSuggestion? selected;
       await pumpView(
         tester,
         successWith(<AiSuggestion>[suggestion()]),
-        onSelect: (LatLng p) => selected = p,
+        onSelectPlace: (AiSuggestion s) => selected = s,
       );
 
       await tester.tap(find.byKey(const ValueKey<String>('ai_place_node/1')));
       await tester.pumpAndSettle();
 
-      expect(selected, spot);
+      expect(selected?.place.position, spot);
       expect(find.text('Cà phê muối'), findsNothing); 
     });
-  });
+    testWidgets('nút "Xem trên bản đồ": đóng view và báo địa điểm', (tester) async {
+      AiSuggestion? selected;
+      await pumpView(
+        tester,
+        successWith(<AiSuggestion>[suggestion()]),
+        onSelectPlace: (AiSuggestion s) => selected = s,
+      );
 
+      await tester.tap(find.text('Xem trên bản đồ'));
+      await tester.pumpAndSettle();
+
+      expect(selected?.place.id, 'node/1');
+    });
+  });
+  
   group('bán kính', () {
     testWidgets('hiện ba mức, mức hiện tại được chọn, chạm gọi setRadius',
         (tester) async {

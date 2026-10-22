@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-
+import '../features/directions/presentation/cubit/directions_cubit.dart';
 import '../core/di/injection_container.dart';
 import '../features/auth/presentation/cubit/auth_cubit.dart';
 import '../features/journey/presentation/bloc/journey_bloc.dart';
@@ -39,6 +39,9 @@ class SmartTravelJournalApp extends StatelessWidget {
           BlocProvider<SyncCubit>(
             lazy: false,
             create: (_) => sl<SyncCubit>()..start(),
+          ),
+          BlocProvider<DirectionsCubit>(
+            create: (_) => sl<DirectionsCubit>(),
           ),
         ],
         child: MaterialApp(

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:latlong2/latlong.dart';
-
+import '../../../directions/presentation/widgets/directions_buttons.dart';
 import '../../../journey/presentation/journey_format.dart';
 import '../../../notes/presentation/cubit/notes_cubit.dart';
 import '../../../notes/presentation/note_category_style.dart';
@@ -12,9 +11,9 @@ import '../cubit/ai_places_cubit.dart';
 import '../cubit/ai_places_state.dart';
 
 class AiPlacesView extends StatefulWidget {
-  const AiPlacesView({super.key, required this.onSelect});
+  const AiPlacesView({super.key, required this.onSelectPlace});
 
-  final void Function(LatLng point) onSelect;
+  final void Function(AiSuggestion place) onSelectPlace;
 
   @override
   State<AiPlacesView> createState() => _AiPlacesViewState();
@@ -144,8 +143,10 @@ class _AiPlacesViewState extends State<AiPlacesView> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  const Text(
-                    'AI không tìm thấy địa điểm phù hợp quanh đây.\nThử tăng bán kính.',
+                  Text(
+                    s.radiusM >= AiPlacesCubit.radiusOptions.last
+                        ? 'AI không tìm thấy địa điểm phù hợp trong ${radiusLabel(s.radiusM)} quanh đây.'
+                        : 'AI không tìm thấy địa điểm phù hợp quanh đây.\nThử tăng bán kính.',
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 12),
@@ -163,6 +164,16 @@ class _AiPlacesViewState extends State<AiPlacesView> {
         return ListView(
           padding: const EdgeInsets.all(12),
           children: <Widget>[
+            if (s.expandedFromM != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'Không có địa điểm nào trong ${radiusLabel(s.expandedFromM!)}, '
+                  'đã mở rộng lên ${radiusLabel(s.radiusM)}.',
+                  key: const ValueKey<String>('ai_expanded_note'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
             Row(
               children: <Widget>[
                 Expanded(
@@ -201,7 +212,7 @@ class _AiPlacesViewState extends State<AiPlacesView> {
       child: InkWell(
         onTap: () {
           Navigator.of(context).pop();
-          widget.onSelect(item.place.position);
+          widget.onSelectPlace(item);
         },
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 12, 8, 4),
@@ -233,14 +244,27 @@ class _AiPlacesViewState extends State<AiPlacesView> {
               ),
               const SizedBox(height: 6),
               Text(item.reason),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  key: ValueKey<String>('ai_save_${item.place.id}'),
-                  onPressed: saved ? null : () => _save(item),
-                  icon: Icon(saved ? Icons.check : Icons.bookmark_add_outlined),
-                  label: Text(saved ? 'Đã lưu' : 'Lưu thành ghi chú'),
-                ),
+              Wrap(
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  DirectionsButtons(
+                    key: ValueKey<String>('ai_route_${item.place.id}'),
+                    destination: item.place.position,
+                    name: item.place.name,
+                    onRouteRequested: () => Navigator.of(context).pop(),
+                    onViewOnMap: () {
+                      Navigator.of(context).pop();
+                      widget.onSelectPlace(item);
+                    },
+                  ),
+                  TextButton.icon(
+                    key: ValueKey<String>('ai_save_${item.place.id}'),
+                    onPressed: saved ? null : () => _save(item),
+                    icon: Icon(saved ? Icons.check : Icons.bookmark_add_outlined),
+                    label: Text(saved ? 'Đã lưu' : 'Lưu thành ghi chú'),
+                  ),
+                ],
               ),
             ],
           ),

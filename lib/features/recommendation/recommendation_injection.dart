@@ -6,7 +6,6 @@ import 'data/repositories/recommendation_feedback_repository_impl.dart';
 import 'domain/repositories/recommendation_feedback_repository.dart';
 import 'domain/usecases/dismiss_recommendation.dart';
 import 'domain/usecases/get_recommendations.dart';
-import 'presentation/cubit/recommendation_cubit.dart';
 
 Future<void> initRecommendation(GetIt sl) async {
   final box = await openInteractionsBox();
@@ -19,9 +18,5 @@ Future<void> initRecommendation(GetIt sl) async {
       () => RecommendationFeedbackRepositoryImpl(sl()),
     )
     ..registerLazySingleton(() => GetRecommendations(sl(), sl()))
-    ..registerLazySingleton(() => DismissRecommendation(sl()))
-    ..registerFactory(() => RecommendationCubit(
-          getRecommendations: sl(),
-          dismissRecommendation: sl(),
-        ));
+    ..registerLazySingleton(() => DismissRecommendation(sl()));
 }

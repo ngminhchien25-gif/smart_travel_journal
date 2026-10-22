@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-
+import '../../../sync/presentation/cubit/sync_cubit.dart';
 import '../cubit/auth_cubit.dart';
 import '../cubit/auth_state.dart';
 
@@ -51,6 +51,7 @@ class _LoginScreenState extends State<LoginScreen> {
           c.status == AuthStatus.authenticated &&
           p.status != AuthStatus.authenticated,
       listener: (BuildContext context, AuthState s) {
+        context.read<SyncCubit>().setSignedIn(true);
         if (Navigator.of(context).canPop()) Navigator.of(context).pop();
       },
       builder: (BuildContext context, AuthState s) {

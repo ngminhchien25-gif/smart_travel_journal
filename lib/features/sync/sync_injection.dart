@@ -2,7 +2,8 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:get_it/get_it.dart';
 import 'package:hive/hive.dart';
-
+import '../../core/utils/either_x.dart';
+import '../auth/domain/usecases/session_usecases.dart';
 import '../../core/network/connectivity_watcher.dart';
 import '../auth/domain/local_user_data.dart';
 import '../notes/data/datasources/note_local_data_source.dart';
@@ -36,5 +37,7 @@ Future<void> initSync(GetIt sl) async {
           localData: sl(),
           meta: sl(),
           connectivity: sl(),
+          hasSession: () async =>
+              (await sl<GetCurrentUser>()(const NoAuthParams())).rightOrNull != null,
         ));
 }

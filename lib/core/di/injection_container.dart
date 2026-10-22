@@ -2,7 +2,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:get_it/get_it.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-
+import '../../features/directions/directions_injection.dart';
 import '../../features/auth/auth_injection.dart';
 import '../../features/journey/journey_injection.dart';
 import '../../features/map_journal/map_journal_injection.dart';
@@ -39,4 +39,5 @@ Future<void> configureDependencies() async {
   await initPlaces(sl);
   await initSync(sl);
   await initAuth(sl);
+  initDirections(sl);
 }

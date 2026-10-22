@@ -68,7 +68,7 @@ void main() {
         meta: meta,
         connectivity: net,
         debounce: debounce,
-        // Backoff rất ngắn để test không phải chờ nhiều giây.
+        clock: () => DateTime.utc(2026, 10, 14, 2),
         backoff: (int _) => const Duration(milliseconds: 20),
       );
 
@@ -99,7 +99,7 @@ void main() {
 
     expect(run.calls, 1);
     expect(cubit.state.status, SyncStatus.success);
-    expect(cubit.state.lastSyncedAt, meta.last);
+    expect(cubit.state.lastSyncedAt, DateTime.utc(2026, 10, 14, 2));
   });
 
   test('kéo được dữ liệu mới: dataRevision tăng; không có gì mới: giữ nguyên', () async {

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-
+import '../../../directions/presentation/widgets/directions_buttons.dart';
 import '../../domain/entities/note.dart';
 import '../cubit/notes_cubit.dart';
 import '../note_category_style.dart';
@@ -63,6 +63,12 @@ class NoteDetailSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool synced = context.select((NotesCubit c) {
+      for (final Note n in c.state.notes) {
+        if (n.id == note.id) return n.isSynced;
+      }
+      return note.isSynced;
+    });
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       child: Column(
@@ -123,16 +129,20 @@ class NoteDetailSheet extends StatelessWidget {
               Text(note.isPublic ? 'Công khai' : 'Riêng tư'),
               const Spacer(),
               Icon(
-                note.isSynced
-                    ? Icons.cloud_done_outlined
-                    : Icons.cloud_off_outlined,
+                synced ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
                 size: 16,
               ),
               const SizedBox(width: 4),
-              Text(note.isSynced ? 'Đã đồng bộ' : 'Chờ đồng bộ'),
+              Text(synced ? 'Đã đồng bộ' : 'Chờ đồng bộ'),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 8),
+          DirectionsButtons(
+            destination: note.position,
+            name: note.title,
+            onRouteRequested: () => Navigator.of(context).pop(),
+          ),
+          const SizedBox(height: 8),
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: <Widget>[

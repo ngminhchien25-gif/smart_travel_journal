@@ -74,6 +74,7 @@ Future<void> initPlaces(GetIt sl) async {
       (LatLng origin, _) => AiPlacesCubit(
         getAiSuggestions: sl(),
         origin: origin,
+        autoExpand: true,
       ),
     );
 }

@@ -1,6 +1,6 @@
 // test/features/map/map_screen_recommendation_test.dart
 import 'dart:convert';
-
+import '../../helpers/directions_test_providers.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -73,6 +73,7 @@ void main() {
           BlocProvider<NotesCubit>.value(value: notesCubit),
           BlocProvider<JourneyBloc>.value(value: journeyBloc),
           ...authSyncProviders(),
+          directionsProvider(),
         ],
         child: MapScreen(tileProvider: _FakeTileProvider()),
       ),

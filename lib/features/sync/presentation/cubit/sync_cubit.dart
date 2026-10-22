@@ -21,11 +21,15 @@ class SyncCubit extends Cubit<SyncState> {
     required ConnectivityWatcher connectivity,
     this.debounce = const Duration(seconds: 2),
     Duration Function(int failures) backoff = syncBackoff,
+    DateTime Function()? clock,
+    Future<bool> Function()? hasSession,
   })  : _runSync = runSync,
         _localData = localData,
         _meta = meta,
         _connectivity = connectivity,
         _backoff = backoff,
+        _clock = clock ?? DateTime.now,
+        _hasSession = hasSession,
         super(const SyncState());
 
   final Duration debounce;
@@ -35,15 +39,24 @@ class SyncCubit extends Cubit<SyncState> {
   final SyncMeta _meta;
   final ConnectivityWatcher _connectivity;
   final Duration Function(int failures) _backoff;
+  final DateTime Function() _clock;
+
+  final Future<bool> Function()? _hasSession;
 
   Timer? _debounceTimer;
   Timer? _retryTimer;
   StreamSubscription<bool>? _connectivitySub;
   Future<void>? _inFlight;
   bool _signedIn = false;
+  bool _paused = false;
+  int _epoch = 0;
   bool _online = true;
   bool _rerun = false;
   int _failures = 0;
+
+  void _trace(String message) {
+    if (kDebugMode) debugPrint('[sync] $message');
+  }
 
   Future<void> start() async {
     _online = await _connectivity.isOnline;
@@ -51,59 +64,105 @@ class SyncCubit extends Cubit<SyncState> {
     await _connectivitySub?.cancel();
     _connectivitySub = _connectivity.onlineChanges.listen(_onConnectivity);
     emit(state.copyWith(lastSyncedAt: _meta.lastSync()));
+
+    if (await _ensureSignedIn()) {
+      _trace('start: đã có phiên đăng nhập');
+      unawaited(syncNow());
+    }
   }
 
   void _onConnectivity(bool online) {
     final bool regained = online && !_online;
     _online = online;
-    if (regained && _signedIn) syncNow();
+    if (regained) unawaited(syncNow());
   }
 
   void setSignedIn(bool signedIn) {
-    if (signedIn && _signedIn) return;
-    _signedIn = signedIn;
+    _trace('setSignedIn($signedIn)');
+    _epoch++;
     _cancelTimers();
     _failures = 0;
     if (signedIn) {
-      syncNow();
+      _paused = false;
+      if (_signedIn) return;
+      _signedIn = true;
+      unawaited(syncNow());
     } else {
+      _signedIn = false;
+      _paused = false;
       emit(const SyncState());
     }
   }
 
+  Future<bool> _ensureSignedIn() async {
+    if (_signedIn) return true;
+    final Future<bool> Function()? check = _hasSession;
+    if (check == null || _paused) return false;
+
+    final int epoch = _epoch;
+    final bool has = await check();
+    if (epoch != _epoch || isClosed) return _signedIn;
+    if (!has || _paused) return false;
+
+    _signedIn = true;
+    _trace('phát hiện phiên đăng nhập đang có hiệu lực, bật đồng bộ');
+    return true;
+  }
+
   Future<void> pause() async {
+    _epoch++;
     _signedIn = false;
+    _paused = true;
     _cancelTimers();
     final Future<void>? running = _inFlight;
     if (running != null) await running;
   }
 
   void requestSync() {
-    if (!_signedIn) return;
+    if (!_signedIn) {
+      unawaited(_ensureSignedIn().then((bool ok) {
+        if (ok && !isClosed) {
+          requestSync();
+        } else {
+          _trace('requestSync bị bỏ: chưa đăng nhập');
+        }
+      }));
+      return;
+    }
+    _trace('requestSync: hẹn đồng bộ sau ${debounce.inMilliseconds} ms');
     _debounceTimer?.cancel();
     _debounceTimer = Timer(debounce, syncNow);
   }
 
   Future<void> refreshPending() async {
     final int n = await _localData.unsyncedCount();
+    _trace('refreshPending: $n chờ (trên giao diện đang là ${state.pendingCount})');
     if (!isClosed && n != state.pendingCount) emit(state.copyWith(pendingCount: n));
   }
 
   Future<void> syncNow() async {
-  if (!_signedIn) return;
-  _debounceTimer?.cancel();
-  _retryTimer?.cancel();
-  _online = await _connectivity.isOnline;
-  if (isClosed || !_signedIn) return;
-  if (!_online) return refreshPending();
+    if (!await _ensureSignedIn()) {
+      _trace('syncNow bị bỏ: chưa đăng nhập');
+      return;
+    }
+    _debounceTimer?.cancel();
+    _retryTimer?.cancel();
+    _online = await _connectivity.isOnline;
+    if (isClosed || !_signedIn) return;
+    if (!_online) {
+      _trace('syncNow bị bỏ: ngoại tuyến');
+      return refreshPending();
+    }
 
-  final Future<void>? running = _inFlight;
-  if (running != null) {
-    _rerun = true;
-    return running;
+    final Future<void>? running = _inFlight;
+    if (running != null) {
+      _trace('syncNow: đang có lượt chạy, hẹn chạy lại ngay sau đó');
+      _rerun = true;
+      return running;
+    }
+    _trace('bắt đầu lượt đồng bộ');
+    return _inFlight = _loop();
   }
-  return _inFlight = _loop();
-}
 
   Future<void> _loop() async {
     try {
@@ -120,9 +179,7 @@ class SyncCubit extends Cubit<SyncState> {
           (Failure f) {
             _failures++;
             final Duration wait = _backoff(_failures);
-            if (kDebugMode) {
-              debugPrint('[sync] lỗi: ${f.message}; thử lại sau ${wait.inSeconds}s');
-            }
+            _trace('lỗi: ${f.message}; thử lại sau ${wait.inSeconds}s');
             emit(state.copyWith(
               status: SyncStatus.failure,
               errorMessage: f.message,
@@ -132,16 +189,14 @@ class SyncCubit extends Cubit<SyncState> {
           },
           (SyncResult r) {
             _failures = 0;
-            if (kDebugMode) {
-              debugPrint('[sync] xong: đẩy ${r.pushed}, máy chủ mới hơn ${r.stale}, '
-                  'kéo ${r.pulled}, chờ $pending');
-            }
+            _trace('xong: đẩy ${r.pushed}, máy chủ mới hơn ${r.stale}, '
+                'kéo ${r.pulled}, chờ $pending');
             emit(state.copyWith(
               status: SyncStatus.success,
               pendingCount: pending,
-              lastSyncedAt: _meta.lastSync(),
-              dataRevision:
-                  state.dataRevision + (r.pulled + r.stale > 0 ? 1 : 0),
+              lastSyncedAt: _clock().toUtc(),
+              dataRevision: state.dataRevision +
+                  (r.pushed + r.pulled + r.stale > 0 ? 1 : 0),
               clearError: true,
             ));
           },

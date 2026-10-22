@@ -1,6 +1,8 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:fpdart/fpdart.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../../../core/error/failures.dart';
 import '../../domain/entities/ai_suggestion.dart';
 import '../../domain/usecases/get_ai_suggestions.dart';
 import 'ai_places_state.dart';
@@ -9,37 +11,54 @@ class AiPlacesCubit extends Cubit<AiPlacesState> {
   AiPlacesCubit({
     required GetAiSuggestions getAiSuggestions,
     required LatLng origin,
+    this.autoExpand = false,
   })  : _getAiSuggestions = getAiSuggestions,
         _origin = origin,
         super(const AiPlacesState());
 
   static const List<double> radiusOptions = <double>[500, 1000, 2000];
 
+  final bool autoExpand;
+
   final GetAiSuggestions _getAiSuggestions;
   final LatLng _origin;
 
   int _requestId = 0;
+
   Future<void> generate({bool forceRefresh = false}) async {
     if (state.status == AiPlacesStatus.loading) return;
 
     final int id = ++_requestId;
     emit(state.copyWith(status: AiPlacesStatus.loading, clearError: true));
 
-    final result = await _getAiSuggestions(GetAiSuggestionsParams(
-      origin: _origin,
-      radiusM: state.radiusM,
-      forceRefresh: forceRefresh,
-    ));
-    if (isClosed || id != _requestId) return;
+    final double requested = state.radiusM;
+    double radius = requested;
+    late Either<Failure, List<AiSuggestion>> result;
+    while (true) {
+      result = await _getAiSuggestions(GetAiSuggestionsParams(
+        origin: _origin,
+        radiusM: radius,
+        forceRefresh: forceRefresh,
+      ));
+      if (isClosed || id != _requestId) return;
+
+      final bool emptySuccess =
+          result.fold((Failure _) => false, (List<AiSuggestion> l) => l.isEmpty);
+      final double? next = autoExpand && emptySuccess ? _nextRadius(radius) : null;
+      if (next == null) break;
+      radius = next;
+    }
 
     result.fold(
-      (f) => emit(state.copyWith(
+      (Failure f) => emit(state.copyWith(
         status: AiPlacesStatus.failure,
         errorMessage: f.message,
       )),
       (List<AiSuggestion> items) => emit(state.copyWith(
         status: AiPlacesStatus.success,
         items: items,
+        radiusM: radius,
+        expandedFromM: radius > requested ? requested : state.expandedFromM,
       )),
     );
   }
@@ -48,5 +67,10 @@ class AiPlacesCubit extends Cubit<AiPlacesState> {
     if (radiusM == state.radiusM) return;
     _requestId++;
     emit(AiPlacesState(radiusM: radiusM));
+  }
+
+  static double? _nextRadius(double r) {
+    final int i = radiusOptions.indexOf(r);
+    return i >= 0 && i < radiusOptions.length - 1 ? radiusOptions[i + 1] : null;
   }
 }

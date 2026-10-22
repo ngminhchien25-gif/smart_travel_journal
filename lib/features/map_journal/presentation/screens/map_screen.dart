@@ -4,6 +4,11 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import '../../../sync/presentation/widgets/sync_status_bar.dart';
 import '../../../../core/map/app_tile_layer.dart';
+import '../../../directions/domain/entities/route_info.dart';
+import '../../../directions/presentation/cubit/directions_cubit.dart';
+import '../../../directions/presentation/cubit/directions_state.dart';
+import '../../../directions/presentation/widgets/route_layers.dart';
+import '../../../directions/presentation/widgets/route_summary_card.dart';
 import '../../../journey/presentation/bloc/journey_bloc.dart';
 import '../../../journey/presentation/bloc/journey_event.dart';
 import '../../../journey/presentation/bloc/journey_state.dart';
@@ -17,7 +22,10 @@ import '../../../notes/presentation/widgets/category_filter_bar.dart';
 import '../../../notes/presentation/widgets/note_detail_sheet.dart';
 import '../../../notes/presentation/widgets/note_form_sheet.dart';
 import '../../../notes/presentation/widgets/note_cluster_layer.dart';
-import '../../../recommendation/presentation/widgets/recommendation_sheet.dart';
+import 'dart:math' as math;
+import '../../../places/domain/entities/ai_suggestion.dart';
+import '../../../places/presentation/widgets/ai_suggestion_sheet.dart';
+import '../../../places/presentation/widgets/place_detail_sheet.dart';
 import '../../domain/entities/geo_position.dart';
 import '../cubit/location_cubit.dart';
 import '../cubit/location_state.dart';
@@ -40,7 +48,7 @@ class _MapScreenState extends State<MapScreen> {
   final MapController _mapController = MapController();
 
   bool _mapReady = false;
-
+  LatLng? _highlighted;
   @override
   void dispose() {
     _mapController.dispose();
@@ -54,11 +62,24 @@ class _MapScreenState extends State<MapScreen> {
     if (firstFix) context.read<LocationCubit>().markCentered();
   }
 
-  void _focusOn(LatLng point) {
+  void _showPlace(AiSuggestion s) {
+    final LatLng p = s.place.position;
+    setState(() => _highlighted = p);
     context.read<LocationCubit>().setFollowUser(follow: false);
-    _mapController.move(point, _focusZoom);
+    _focusAbove(p);
+    showPlaceDetailSheet(context, s).whenComplete(() {
+      if (mounted) setState(() => _highlighted = null);
+    });
   }
-
+  void _focusAbove(LatLng p) {
+    if (!_mapReady) return;
+    const double zoom = _focusZoom;
+    final double height = MediaQuery.of(context).size.height;
+    final double metersPerPx =
+        156543.03392 * math.cos(p.latitudeInRad) / math.pow(2, zoom);
+    final double dLat = (height * 0.22 * metersPerPx) / 111320;
+    _mapController.move(LatLng(p.latitude - dLat, p.longitude), zoom);
+  }
   String? _activeJourneyId(BuildContext context) =>
       context.read<JourneyBloc>().state.journey?.id;
 
@@ -130,6 +151,22 @@ class _MapScreenState extends State<MapScreen> {
 
                     const JourneyPolylineLayer(),
 
+                    const RoutePolylineLayer(),
+                    const RouteDestinationLayer(),
+                    if (_highlighted != null)
+                      MarkerLayer(
+                        markers: <Marker>[
+                          Marker(
+                            point: _highlighted!,
+                            width: 44,
+                            height: 44,
+                            alignment: Alignment.topCenter,
+                            child: const Icon(Icons.place,
+                                color: Colors.deepOrange, size: 44),
+                          ),
+                        ],
+                      ),
+
                     BlocBuilder<NotesCubit, NotesState>(
                       buildWhen: (NotesState p, NotesState c) =>
                           p.notes != c.notes ||
@@ -169,6 +206,25 @@ class _MapScreenState extends State<MapScreen> {
                     buildAppAttribution(),
                   ],
                 ),
+
+                BlocListener<DirectionsCubit, DirectionsState>(
+                  listenWhen: (DirectionsState p, DirectionsState c) =>
+                      c.status == DirectionsStatus.success &&
+                      p.route != c.route,
+                  listener: (BuildContext context, DirectionsState s) {
+                    final RouteInfo? route = s.route;
+                    if (route == null || !_mapReady) return;
+                    context
+                        .read<LocationCubit>()
+                        .setFollowUser(follow: false);
+                    _mapController.fitCamera(CameraFit.coordinates(
+                      coordinates: route.points,
+                      padding: const EdgeInsets.fromLTRB(40, 220, 40, 120),
+                    ));
+                  },
+                  child: const SizedBox.shrink(),
+                ),
+
                 SafeArea(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -182,7 +238,8 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                       const CategoryFilterBar(),
                       const JourneyStatusCard(),
-                      const SyncStatusBar(),  
+                      const SyncStatusBar(),
+                      const RouteSummaryCard(),
                     ],
                   ),
                 ),
@@ -229,10 +286,10 @@ class _MapScreenState extends State<MapScreen> {
                   FloatingActionButton.small(
                     heroTag: 'recommend',
                     tooltip: 'Gợi ý quanh đây',
-                    onPressed: () => showRecommendationSheet(
+                    onPressed: () => showAiSuggestionSheet(
                       context,
                       origin: userLatLng,
-                      onSelect: _focusOn,
+                      onSelectPlace: _showPlace,
                     ),
                     child: const Icon(Icons.explore),
                   ),
