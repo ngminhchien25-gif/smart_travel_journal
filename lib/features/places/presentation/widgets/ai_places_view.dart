@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+
 import '../../../directions/presentation/widgets/directions_buttons.dart';
 import '../../../journey/presentation/journey_format.dart';
+import '../../../notes/domain/entities/note_category.dart';
 import '../../../notes/presentation/cubit/notes_cubit.dart';
 import '../../../notes/presentation/note_category_style.dart';
 import '../../../recommendation/presentation/recommendation_text.dart';
 import '../../domain/entities/ai_suggestion.dart';
 import '../ai_note_params.dart';
+import '../ai_places_summary.dart';
 import '../cubit/ai_places_cubit.dart';
 import '../cubit/ai_places_state.dart';
 
@@ -21,6 +24,8 @@ class AiPlacesView extends StatefulWidget {
 
 class _AiPlacesViewState extends State<AiPlacesView> {
   final Set<String> _saved = <String>{};
+
+  NoteCategory? _category;
 
   Future<void> _save(AiSuggestion s) async {
     final NotesCubit notes = context.read<NotesCubit>();
@@ -161,52 +166,112 @@ class _AiPlacesViewState extends State<AiPlacesView> {
             ),
           );
         }
-        return ListView(
-          padding: const EdgeInsets.all(12),
-          children: <Widget>[
-            if (s.expandedFromM != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                  'Không có địa điểm nào trong ${radiusLabel(s.expandedFromM!)}, '
-                  'đã mở rộng lên ${radiusLabel(s.radiusM)}.',
-                  key: const ValueKey<String>('ai_expanded_note'),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    'Tạo lúc ${formatTime(s.items.first.generatedAt.toLocal())}',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-                TextButton.icon(
-                  key: const ValueKey<String>('ai_refresh'),
-                  onPressed: () =>
-                      context.read<AiPlacesCubit>().generate(forceRefresh: true),
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Làm mới'),
-                ),
-              ],
+        return _buildResults(context, s);
+    }
+  }
+
+  Widget _buildResults(BuildContext context, AiPlacesState s) {
+    final List<CategoryGroup> groups = groupByCategory(s.items);
+    final NoteCategory? active =
+        groups.any((CategoryGroup g) => g.category == _category) ? _category : null;
+    final List<CategoryGroup> shown = active == null
+        ? groups
+        : groups.where((CategoryGroup g) => g.category == active).toList();
+    final TextTheme text = Theme.of(context).textTheme;
+
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: <Widget>[
+        if (s.expandedFromM != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Không có địa điểm nào trong ${radiusLabel(s.expandedFromM!)}, '
+              'đã mở rộng lên ${radiusLabel(s.radiusM)}.',
+              key: const ValueKey<String>('ai_expanded_note'),
+              style: text.bodySmall,
             ),
-            for (final AiSuggestion item in s.items) _buildCard(context, item),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
+          ),
+        Row(
+          children: <Widget>[
+            Expanded(
               child: Text(
-                'Gợi ý do AI tạo từ dữ liệu OpenStreetMap nên có thể chưa chính xác. '
-                'AI không biết giờ mở cửa, giá hay đánh giá của địa điểm.',
-                style: Theme.of(context).textTheme.bodySmall,
+                'Tạo lúc ${formatTime(s.items.first.generatedAt.toLocal())}',
+                style: text.bodySmall,
               ),
+            ),
+            TextButton.icon(
+              key: const ValueKey<String>('ai_refresh'),
+              onPressed: () =>
+                  context.read<AiPlacesCubit>().generate(forceRefresh: true),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Làm mới'),
             ),
           ],
-        );
-    }
+        ),
+        Text(
+          suggestionSummary(s.items),
+          key: const ValueKey<String>('ai_summary'),
+          style: text.bodyMedium,
+        ),
+        if (groups.length > 1) ...<Widget>[
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: const Text('Tất cả'),
+                    selected: active == null,
+                    onSelected: (_) => setState(() => _category = null),
+                  ),
+                ),
+                for (final CategoryGroup g in groups)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      avatar: Icon(g.category.icon, size: 18, color: g.category.color),
+                      label: Text('${g.category.label} · ${g.items.length}'),
+                      selected: active == g.category,
+                      onSelected: (_) => setState(() => _category = g.category),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+        for (final CategoryGroup g in shown) ...<Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 12, 4, 4),
+            child: Row(
+              children: <Widget>[
+                Icon(g.category.icon, size: 20, color: g.category.color),
+                const SizedBox(width: 8),
+                Text('${g.category.label} (${g.items.length})',
+                    style: text.titleSmall),
+              ],
+            ),
+          ),
+          for (final AiSuggestion item in g.items) _buildCard(context, item),
+        ],
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Text(
+            'Gợi ý do AI tạo từ dữ liệu OpenStreetMap nên có thể chưa chính xác. '
+            'AI không biết giờ mở cửa, giá hay đánh giá của địa điểm.',
+            style: text.bodySmall,
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _buildCard(BuildContext context, AiSuggestion item) {
     final bool saved = _saved.contains(item.place.id);
+    final TextTheme text = Theme.of(context).textTheme;
     return Card(
       key: ValueKey<String>('ai_place_${item.place.id}'),
       child: InkWell(
@@ -228,22 +293,29 @@ class _AiPlacesViewState extends State<AiPlacesView> {
                       item.place.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium,
+                      style: text.titleMedium,
                     ),
                   ),
-                  Text(
-                    scorePercent(item.score),
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
+                  Text(scorePercent(item.score), style: text.titleSmall),
                 ],
               ),
               const SizedBox(height: 2),
-              Text(
-                'Cách ${formatDistance(item.distanceM)}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+              Text('Cách ${formatDistance(item.distanceM)}', style: text.bodySmall),
               const SizedBox(height: 6),
               Text(item.reason),
+              if (item.bestFor != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text('Phù hợp: ${item.bestFor}', style: text.bodySmall),
+                ),
+              if (item.tip != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    item.tip!,
+                    style: text.bodySmall?.copyWith(fontStyle: FontStyle.italic),
+                  ),
+                ),
               Wrap(
                 alignment: WrapAlignment.end,
                 crossAxisAlignment: WrapCrossAlignment.center,

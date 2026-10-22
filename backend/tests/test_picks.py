@@ -80,3 +80,54 @@ def test_text_around_json_is_ignored():
 def test_invalid_output_raises(text):
     with pytest.raises(ValueError):
         parse_picks(text, IDS, 8)
+# ---------- trường tùy chọn ----------
+def test_optional_fields_are_trimmed_and_capped():
+    out = parse_picks(
+        payload({**item(), "best_for": "  nhóm bạn  ", "tip": "t" * 500}), IDS, 8
+    )
+    assert out[0].best_for == "nhóm bạn"
+    assert len(out[0].tip) == 140
+
+
+@pytest.mark.parametrize("bad", [None, 5, "", "   ", ["x"]])
+def test_invalid_optional_fields_become_none(bad):
+    out = parse_picks(payload({**item(), "best_for": bad, "tip": bad}), IDS, 8)
+    assert out[0].best_for is None and out[0].tip is None
+
+
+# ---------- đa dạng danh mục ----------
+CATS = {
+    "a1": "an_uong", "a2": "an_uong", "a3": "an_uong", "a4": "an_uong",
+    "b1": "ca_phe", "b2": "ca_phe",
+}
+ALL = set(CATS)
+
+
+def scored(*pairs):
+    return payload(*[item(pid, score) for pid, score in pairs])
+
+
+def test_diversity_limits_each_category_before_filling():
+    text = scored(("a1", .9), ("a2", .8), ("a3", .7), ("a4", .6), ("b1", .5), ("b2", .4))
+    out = parse_picks(text, ALL, 4, categories=CATS)
+    # Không có đa dạng thì sẽ là a1..a4; có đa dạng thì mỗi danh mục chỉ giữ 2.
+    assert [p.place_id for p in out] == ["a1", "a2", "b1", "b2"]
+
+
+def test_diversity_fills_remaining_slots_when_a_category_runs_out():
+    text = scored(("a1", .9), ("a2", .8), ("a3", .7), ("a4", .6), ("b1", .5))
+    out = parse_picks(text, ALL, 4, categories=CATS)
+    assert [p.place_id for p in out] == ["a1", "a2", "a3", "b1"]
+
+
+def test_diversity_with_one_category_keeps_top_k():
+    cats = {k: "an_uong" for k in ALL}
+    text = scored(("a1", .9), ("a2", .8), ("a3", .7), ("a4", .6))
+    out = parse_picks(text, ALL, 3, categories=cats)
+    assert [p.place_id for p in out] == ["a1", "a2", "a3"]
+
+
+def test_unknown_category_is_treated_as_other():
+    text = scored(("a1", .9), ("b1", .5))
+    out = parse_picks(text, ALL, 2, categories={"a1": "an_uong"})
+    assert {p.place_id for p in out} == {"a1", "b1"}

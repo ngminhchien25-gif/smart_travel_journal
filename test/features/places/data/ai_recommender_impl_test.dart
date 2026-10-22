@@ -57,7 +57,28 @@ void main() {
     expect(adapter.lastRequest!.method, 'POST');
     expect(adapter.lastRequest!.headers['X-App-Key'], 'khoa');
   });
+    test('đọc best_for và tip nếu có, bỏ nếu rỗng hoặc sai kiểu', () async {
+    final FakeHttpAdapter adapter = FakeHttpAdapter((_) => jsonBody(<String, dynamic>{
+          'items': <Object>[
+            <String, dynamic>{
+              'place_id': 'node/1', 'score': 0.9, 'reason': 'a',
+              'best_for': '  nhóm bạn ', 'tip': 'đi sớm',
+            },
+            <String, dynamic>{
+              'place_id': 'node/2', 'score': 0.8, 'reason': 'b',
+              'best_for': '', 'tip': 5,
+            },
+          ],
+        }));
 
+    final List<AiPick> picks =
+        (await callWith(adapter)).getOrElse((_) => <AiPick>[]);
+
+    expect(picks[0].bestFor, 'nhóm bạn');
+    expect(picks[0].tip, 'đi sớm');
+    expect(picks[1].bestFor, isNull);
+    expect(picks[1].tip, isNull);
+  });
   test('bỏ dấu gạch chéo thừa ở cuối địa chỉ', () async {
     final FakeHttpAdapter adapter =
         FakeHttpAdapter((_) => jsonBody(<String, dynamic>{'items': <Object>[]}));

@@ -228,7 +228,7 @@ void main() {
       expect(ai.calls, 0);
     });
 
-    test('chỉ gửi 40 nơi gần nhất cho AI', () async {
+        test('một danh mục: chỉ lấy 15 nơi gần nhất', () async {
       places.result = <PlaceDistance>[
         for (int i = 0; i < 60; i++) pd('p$i', 10.0 + i),
       ];
@@ -237,9 +237,49 @@ void main() {
 
       final List<String> sent =
           ai.lastContext!.places.map((PlaceDistance d) => d.place.id).toList();
-      expect(sent, hasLength(40));
+      expect(sent, hasLength(15));
       expect(sent.first, 'p0');
-      expect(sent.last, 'p39');
+      expect(sent.last, 'p14');
+    });
+
+    test('nhiều danh mục: loại nào cũng có mặt dù ở xa hơn, sắp theo khoảng cách', () async {
+      places.result = <PlaceDistance>[
+        for (int i = 0; i < 30; i++) pd('c$i', 10.0 + i), // cà phê ở gần
+        for (int i = 0; i < 30; i++) pd('f$i', 500.0 + i, cat: NoteCategory.food),
+      ];
+
+      await run();
+
+      final List<PlaceDistance> sent = ai.lastContext!.places;
+      expect(sent, hasLength(30));
+      expect(sent.where((PlaceDistance d) => d.place.category == NoteCategory.cafe),
+          hasLength(15));
+      expect(sent.where((PlaceDistance d) => d.place.category == NoteCategory.food),
+          hasLength(15));
+      final List<double> dist = sent.map((PlaceDistance d) => d.distanceM).toList();
+      expect(dist, List<double>.of(dist)..sort());
+    });
+
+    test('tổng tối đa 50 nơi, các danh mục được chia đều', () async {
+      const List<NoteCategory> cats = <NoteCategory>[
+        NoteCategory.cafe,
+        NoteCategory.food,
+        NoteCategory.sightseeing,
+        NoteCategory.lodging,
+        NoteCategory.shopping,
+      ];
+      places.result = <PlaceDistance>[
+        for (int c = 0; c < cats.length; c++)
+          for (int i = 0; i < 20; i++) pd('${cats[c].id}$i', 10.0 + c * 100 + i, cat: cats[c]),
+      ];
+
+      await run();
+
+      final List<PlaceDistance> sent = ai.lastContext!.places;
+      expect(sent, hasLength(50));
+      for (final NoteCategory c in cats) {
+        expect(sent.where((PlaceDistance d) => d.place.category == c), hasLength(10));
+      }
     });
   });
 
@@ -297,7 +337,17 @@ void main() {
       expect(r.map((AiSuggestion s) => s.place.id), <String>['p2', 'p1']);
       expect(r.first.reason, 'b');
     });
+        test('best_for và tip của AI được giữ lại và lưu vào cache', () async {
+      ai.respond = (_) => const <AiPick>[
+            AiPick(placeId: 'p1', score: 0.9, reason: 'a', bestFor: 'nhóm bạn', tip: 'đi sớm'),
+          ];
 
+      final List<AiSuggestion> r = await run();
+
+      expect(r.single.bestFor, 'nhóm bạn');
+      expect(r.single.tip, 'đi sớm');
+      expect(cache.store[keyFor()]!.picks.single.tip, 'đi sớm');
+    });
     test('điểm ngoài [0, 1] bị ép về biên', () async {
       ai.respond = (_) => const <AiPick>[
             AiPick(placeId: 'p1', score: 5, reason: 'a'),

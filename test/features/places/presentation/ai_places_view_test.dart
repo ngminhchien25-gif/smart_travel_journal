@@ -22,17 +22,26 @@ class MockNotesCubit extends MockCubit<NotesState> implements NotesCubit {}
 
 const LatLng spot = LatLng(10.7790, 106.7030);
 
-AiSuggestion suggestion({String id = 'node/1', String name = 'Cà phê muối'}) =>
+AiSuggestion suggestion({
+  String id = 'node/1',
+  String name = 'Cà phê muối',
+  NoteCategory category = NoteCategory.cafe,
+  String? bestFor,
+  String? tip,
+  double score = 0.87,
+}) =>
     AiSuggestion(
+      bestFor: bestFor,
+      tip: tip,
       place: Place(
         id: id,
         name: name,
-        category: NoteCategory.cafe,
+        category: category,
         position: spot,
         fetchedAt: DateTime(2026, 10, 11),
       ),
       distanceM: 250,
-      score: 0.87,
+      score: score,
       reason: 'Gần bạn và hợp buổi sáng',
       generatedAt: DateTime(2026, 10, 11, 8, 5),
     );
@@ -156,7 +165,42 @@ void main() {
       expect(find.text('Gần bạn và hợp buổi sáng'), findsOneWidget);
       expect(find.textContaining('có thể chưa chính xác'), findsOneWidget);
     });
+        testWidgets('hiện "Phù hợp" và mẹo nếu AI có trả về', (tester) async {
+      await pumpView(
+        tester,
+        successWith(<AiSuggestion>[suggestion(bestFor: 'nhóm bạn', tip: 'nên đến sớm')]),
+      );
 
+      expect(find.text('Phù hợp: nhóm bạn'), findsOneWidget);
+      expect(find.text('nên đến sớm'), findsOneWidget);
+    });
+
+    testWidgets('nhiều danh mục: có tóm tắt và thanh lọc; chạm một loại chỉ còn loại đó',
+        (tester) async {
+      await pumpView(
+        tester,
+        successWith(<AiSuggestion>[
+          suggestion(id: 'node/1', name: 'Quán cà phê A', score: 0.9),
+          suggestion(
+              id: 'node/2', name: 'Quán cơm B', category: NoteCategory.food, score: 0.6),
+        ]),
+      );
+      expect(find.text('2 gợi ý: 1 cà phê, 1 ăn uống'), findsOneWidget);
+      expect(find.widgetWithText(ChoiceChip, 'Tất cả'), findsOneWidget);
+      expect(find.text('Quán cà phê A'), findsOneWidget);
+      expect(find.text('Quán cơm B'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Ăn uống · 1'));
+      await tester.pump();
+
+      expect(find.text('Quán cà phê A'), findsNothing);
+      expect(find.text('Quán cơm B'), findsOneWidget);
+    });
+
+    testWidgets('một danh mục: không hiện thanh lọc', (tester) async {
+      await pumpView(tester, successWith(<AiSuggestion>[suggestion()]));
+      expect(find.widgetWithText(ChoiceChip, 'Tất cả'), findsNothing);
+    });
     testWidgets('cho biết thời điểm tạo, vì có thể là kết quả đã lưu', (tester) async {
       await pumpView(tester, successWith(<AiSuggestion>[suggestion()]));
       expect(find.text('Tạo lúc 08:05'), findsOneWidget);

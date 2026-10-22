@@ -5,14 +5,24 @@ import '../../../recommendation/domain/entities/time_slot.dart';
 import 'place.dart';
 
 class AiPick extends Equatable {
-  const AiPick({required this.placeId, required this.score, required this.reason});
+  const AiPick({
+    required this.placeId,
+    required this.score,
+    required this.reason,
+    this.bestFor,
+    this.tip,
+  });
 
   final String placeId;
   final double score;
   final String reason;
 
+  final String? bestFor;
+
+  final String? tip;
+
   @override
-  List<Object?> get props => <Object?>[placeId, score, reason];
+  List<Object?> get props => <Object?>[placeId, score, reason, bestFor, tip];
 }
 
 class CachedPicks extends Equatable {
@@ -52,6 +62,8 @@ class AiSuggestion extends Equatable {
     required this.score,
     required this.reason,
     required this.generatedAt,
+    this.bestFor,
+    this.tip,
   });
 
   final Place place;
@@ -59,8 +71,10 @@ class AiSuggestion extends Equatable {
   final double score;
   final String reason;
   final DateTime generatedAt;
+  final String? bestFor;
+  final String? tip;
 
   @override
   List<Object?> get props =>
-      <Object?>[place, distanceM, score, reason, generatedAt];
+      <Object?>[place, distanceM, score, reason, generatedAt, bestFor, tip];
 }

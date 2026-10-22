@@ -3,6 +3,10 @@ import math
 from dataclasses import dataclass
 
 MAX_REASON = 200
+MAX_BEST_FOR = 80
+MAX_TIP = 140
+
+MIN_CATEGORY_CAP = 2
 
 
 @dataclass(frozen=True)
@@ -10,6 +14,8 @@ class Pick:
     place_id: str
     score: float
     reason: str
+    best_for: str | None = None
+    tip: str | None = None
 
 
 def extract_json(text: str) -> dict:
@@ -24,7 +30,49 @@ def extract_json(text: str) -> dict:
     return data
 
 
-def parse_picks(text: str, allowed_ids: set[str], top_k: int) -> list[Pick]:
+def _clean(value, limit: int) -> str | None:
+    """Chuỗi tùy chọn của AI: không phải chuỗi hoặc rỗng thì bỏ, quá dài thì cắt."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value[:limit] if value else None
+
+
+def diversify(picks: list[Pick], categories: dict[str, str], top_k: int) -> list[Pick]:
+    """Chọn tối đa top_k gợi ý, trải đều các danh mục.
+
+    Vòng 1: mỗi danh mục tối đa `cap` nơi điểm cao nhất, với cap = ceil(top_k / số danh mục)
+    (tối thiểu 2). Vòng 2: nếu còn chỗ, lấp bằng các nơi bị bỏ qua theo điểm giảm dần, nên khi
+    chỉ có ít danh mục thì không mất kết quả. `picks` phải đã sắp theo điểm giảm dần.
+    """
+    n_categories = max(1, len(set(categories.values())))
+    cap = max(MIN_CATEGORY_CAP, math.ceil(top_k / n_categories))
+
+    count: dict[str, int] = {}
+    chosen: list[Pick] = []
+    skipped: list[Pick] = []
+    for p in picks:
+        category = categories.get(p.place_id, "khac")
+        if len(chosen) < top_k and count.get(category, 0) < cap:
+            chosen.append(p)
+            count[category] = count.get(category, 0) + 1
+        else:
+            skipped.append(p)
+    for p in skipped:
+        if len(chosen) >= top_k:
+            break
+        chosen.append(p)
+
+    chosen.sort(key=lambda p: p.score, reverse=True)
+    return chosen
+
+
+def parse_picks(
+    text: str,
+    allowed_ids: set[str],
+    top_k: int,
+    categories: dict[str, str] | None = None,
+) -> list[Pick]:
     data = extract_json(text)
     raw = data.get("items")
     if not isinstance(raw, list):
@@ -52,8 +100,16 @@ def parse_picks(text: str, allowed_ids: set[str], top_k: int) -> list[Pick]:
 
         seen.add(place_id)
         picks.append(
-            Pick(place_id, min(1.0, max(0.0, float(score))), reason.strip()[:MAX_REASON])
+            Pick(
+                place_id,
+                min(1.0, max(0.0, float(score))),
+                reason.strip()[:MAX_REASON],
+                _clean(item.get("best_for"), MAX_BEST_FOR),
+                _clean(item.get("tip"), MAX_TIP),
+            )
         )
 
     picks.sort(key=lambda p: p.score, reverse=True)
+    if categories:
+        return diversify(picks, categories, top_k)
     return picks[:top_k]

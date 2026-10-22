@@ -82,6 +82,19 @@ class _PlaceDetailSheetState extends State<PlaceDetailSheet> {
           Text('Vì sao AI gợi ý', style: text.titleSmall),
           const SizedBox(height: 4),
           Text(s.reason),
+                    Text(s.reason),
+          if (s.bestFor != null) ...<Widget>[
+            const SizedBox(height: 12),
+            Text('Phù hợp với', style: text.titleSmall),
+            const SizedBox(height: 4),
+            Text(s.bestFor!),
+          ],
+          if (s.tip != null) ...<Widget>[
+            const SizedBox(height: 12),
+            Text('Gợi ý', style: text.titleSmall),
+            const SizedBox(height: 4),
+            Text(s.tip!),
+          ],
           const SizedBox(height: 12),
           Text(
             'Dữ liệu từ OpenStreetMap, có thể chưa chính xác. AI không biết giờ mở cửa, '

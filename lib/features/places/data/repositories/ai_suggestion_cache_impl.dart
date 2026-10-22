@@ -40,7 +40,13 @@ class AiSuggestionCacheImpl implements AiSuggestionCache {
           'generatedAtMs': generatedAt.millisecondsSinceEpoch,
           'picks': <Map<String, dynamic>>[
             for (final AiPick p in picks)
-              <String, dynamic>{'id': p.placeId, 'score': p.score, 'reason': p.reason},
+              <String, dynamic>{
+                'id': p.placeId,
+                'score': p.score,
+                'reason': p.reason,
+                'best_for': p.bestFor,
+                'tip': p.tip,
+              },
           ],
         }),
       );
@@ -67,6 +73,8 @@ class AiSuggestionCacheImpl implements AiSuggestionCache {
               placeId: (p as Map<String, dynamic>)['id'] as String,
               score: (p['score'] as num).toDouble(),
               reason: p['reason'] as String,
+              bestFor: p['best_for'] as String?,
+              tip: p['tip'] as String?,
             ),
         ],
       );

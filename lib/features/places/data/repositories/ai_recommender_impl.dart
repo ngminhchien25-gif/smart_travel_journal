@@ -28,6 +28,8 @@ Map<String, dynamic> buildAiRequestBody(AiContext c) => <String, dynamic>{
       ],
       'top_k': c.topK,
     };
+    String? _optionalText(Object? v) =>
+    v is String && v.trim().isNotEmpty ? v.trim() : null;
 
 List<AiPick> parseAiResponse(dynamic json) {
   if (json is! Map || json['items'] is! List) {
@@ -40,7 +42,13 @@ List<AiPick> parseAiResponse(dynamic json) {
     final Object? score = i['score'];
     final Object? reason = i['reason'];
     if (id is! String || score is! num || reason is! String) continue;
-    out.add(AiPick(placeId: id, score: score.toDouble(), reason: reason));
+    out.add(AiPick(
+      placeId: id,
+      score: score.toDouble(),
+      reason: reason,
+      bestFor: _optionalText(i['best_for']),
+      tip: _optionalText(i['tip']),
+    ));
   }
   return out;
 }
