@@ -9,5 +9,6 @@ abstract class PlaceRepository {
     LatLng origin,
     double radiusM, {
     bool forceRefresh = false,
+    bool cacheOnly = false,
   });
 }

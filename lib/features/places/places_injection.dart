@@ -51,7 +51,7 @@ Future<void> initPlaces(GetIt sl) async {
         fallbackEndpoints: _parseUrls(_overpassFallbackRaw),
         retryPrimaryOnce: true,
         retryDelay: const Duration(milliseconds: 1500),
-        attemptTimeout: const Duration(seconds: 15),
+        attemptTimeout: const Duration(seconds: 25),
       ),
     )
     ..registerLazySingleton<PlaceLocalDataSource>(

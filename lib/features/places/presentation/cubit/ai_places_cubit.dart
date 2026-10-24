@@ -3,6 +3,8 @@ import 'package:fpdart/fpdart.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../../../core/error/failures.dart';
+import '../../../../core/geo/geo_utils.dart';
+import '../../../../core/utils/either_x.dart';
 import '../../domain/entities/ai_suggestion.dart';
 import '../../domain/usecases/get_ai_suggestions.dart';
 import 'ai_places_state.dart';
@@ -12,18 +14,73 @@ class AiPlacesCubit extends Cubit<AiPlacesState> {
     required GetAiSuggestions getAiSuggestions,
     required LatLng origin,
     this.autoExpand = false,
+    DateTime Function()? clock,
   })  : _getAiSuggestions = getAiSuggestions,
         _origin = origin,
+        _clock = clock ?? DateTime.now,
         super(const AiPlacesState());
 
   static const List<double> radiusOptions = <double>[500, 1000, 2000];
 
+  static const double reuseDistanceM = 300;
+
   final bool autoExpand;
 
   final GetAiSuggestions _getAiSuggestions;
-  final LatLng _origin;
+  final DateTime Function() _clock;
+  LatLng _origin;
 
+  DateTime? _generatedAt;
   int _requestId = 0;
+
+  bool get _isFresh =>
+      _generatedAt != null &&
+      _clock().toUtc().difference(_generatedAt!) < GetAiSuggestions.cacheTtl;
+
+  Future<void> attach(LatLng origin) async {
+    final double moved = haversineM(_origin, origin);
+    _origin = origin;
+
+    if (state.status == AiPlacesStatus.loading) return;
+    if (state.status == AiPlacesStatus.success &&
+        moved <= reuseDistanceM &&
+        _isFresh) {
+      return;
+    }
+    if (state.status != AiPlacesStatus.idle) {
+      _requestId++;
+      emit(AiPlacesState(radiusM: state.radiusM));
+    }
+    await _restoreFromCache();
+  }
+
+  Future<void> _restoreFromCache() async {
+    final int id = ++_requestId;
+    final double requested = state.radiusM;
+    final List<double> radii = <double>[
+      requested,
+      if (autoExpand) ...radiusOptions.where((double r) => r > requested),
+    ];
+
+    for (final double r in radii) {
+      final Either<Failure, List<AiSuggestion>> result = await _getAiSuggestions(
+        GetAiSuggestionsParams(origin: _origin, radiusM: r, cacheOnly: true),
+      );
+      if (isClosed || id != _requestId) return;
+
+      final List<AiSuggestion>? items = result.rightOrNull;
+      if (items != null && items.isNotEmpty) {
+        _generatedAt = items.first.generatedAt.toUtc();
+        emit(state.copyWith(
+          status: AiPlacesStatus.success,
+          items: items,
+          radiusM: r,
+          expandedFromM: r > requested ? requested : null,
+        ));
+        return;
+      }
+    }
+  }
 
   Future<void> generate({bool forceRefresh = false}) async {
     if (state.status == AiPlacesStatus.loading) return;
@@ -54,12 +111,15 @@ class AiPlacesCubit extends Cubit<AiPlacesState> {
         status: AiPlacesStatus.failure,
         errorMessage: f.message,
       )),
-      (List<AiSuggestion> items) => emit(state.copyWith(
-        status: AiPlacesStatus.success,
-        items: items,
-        radiusM: radius,
-        expandedFromM: radius > requested ? requested : state.expandedFromM,
-      )),
+      (List<AiSuggestion> items) {
+        _generatedAt = _clock().toUtc();
+        emit(state.copyWith(
+          status: AiPlacesStatus.success,
+          items: items,
+          radiusM: radius,
+          expandedFromM: radius > requested ? requested : state.expandedFromM,
+        ));
+      },
     );
   }
 

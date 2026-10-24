@@ -3,7 +3,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
-
+import asyncio
 import httpx
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
@@ -55,6 +55,55 @@ async def lifespan(app: FastAPI):
         if app.state.pool is not None:
             await app.state.pool.close()
 
+GEMINI_TIMEOUT_S = 20
+MAX_ATTEMPTS = 2
+RETRY_DELAY_S = 1.0
+RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+
+
+async def _generate_picks(client, url, headers, payload, allowed_ids, top_k, categories):
+    """Gọi Gemini và đọc kết quả, thử lại một lần nếu lỗi tạm thời hoặc đầu ra hỏng."""
+    last_detail = "Dịch vụ AI trả lỗi"
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            res = await client.post(url, headers=headers, json=payload)
+        except httpx.HTTPError as e:
+            logger.warning(
+                "Gemini request failed (%s/%s): %s", attempt, MAX_ATTEMPTS, type(e).__name__
+            )
+            last_detail = "Không gọi được dịch vụ AI"
+            continue
+
+        if res.status_code != 200:
+            logger.warning("Gemini HTTP %s (%s/%s)", res.status_code, attempt, MAX_ATTEMPTS)
+            last_detail = "Dịch vụ AI trả lỗi"
+            if res.status_code not in RETRYABLE_STATUS:
+                break
+            if attempt < MAX_ATTEMPTS:
+                await asyncio.sleep(RETRY_DELAY_S)
+            continue
+
+        finish = None
+        try:
+            candidates = res.json().get("candidates") or []
+            finish = candidates[0].get("finishReason") if candidates else None
+            parts = (candidates[0].get("content") or {}).get("parts", []) if candidates else []
+            text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+            picks = parse_picks(text, allowed_ids, top_k, categories)
+        except (ValueError, AttributeError) as e:
+            logger.warning(
+                "Gemini output invalid (%s/%s, finishReason=%s): %s",
+                attempt, MAX_ATTEMPTS, finish, e,
+            )
+            last_detail = "Phản hồi AI không hợp lệ"
+            continue
+
+        if picks:
+            return picks
+        logger.warning("Gemini returned no valid picks (%s/%s)", attempt, MAX_ATTEMPTS)
+        last_detail = "AI không đưa ra được gợi ý hợp lệ"
+
+    raise HTTPException(502, last_detail)
 
 app = FastAPI(title="Diago API", lifespan=lifespan)
 v1 = APIRouter(prefix="/api/v1")
@@ -116,48 +165,25 @@ async def recommend(body: RecommendIn) -> RecommendOut:
         },
         ensure_ascii=False,
     )
+    payload = {
+        "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+        "contents": [{"role": "user", "parts": [{"text": user_content}]}],
+        # Mô hình có thể dùng một phần giới hạn này để "suy nghĩ"; 4096 dễ làm cắt cụt JSON
+        # khi có nhiều gợi ý kèm best_for và tip.
+        "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 8192},
+    }
+    headers = {"x-goog-api-key": api_key, "content-type": "application/json"}
 
-    try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            res = await client.post(
-                GEMINI_URL.format(model=model),
-                headers={
-                    "x-goog-api-key": api_key,
-                    "content-type": "application/json",
-                },
-                json={
-                    "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-                    "contents": [{"role": "user", "parts": [{"text": user_content}]}],
-                    "generationConfig": {
-                        "responseMimeType": "application/json",
-                        "maxOutputTokens": 4096,
-                    },
-                },
-            )
-    except httpx.HTTPError as e:
-        logger.warning("Gemini request failed: %s", type(e).__name__)
-        raise HTTPException(502, "Không gọi được dịch vụ AI") from e
-
-    if res.status_code != 200:
-        logger.warning("Gemini HTTP %s", res.status_code)
-        raise HTTPException(502, "Dịch vụ AI trả lỗi")
-
-    try:
-        candidates = res.json().get("candidates") or []
-        parts = (candidates[0].get("content") or {}).get("parts", []) if candidates else []
-        text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
-        picks = parse_picks(
-            text,
+    async with httpx.AsyncClient(timeout=GEMINI_TIMEOUT_S) as client:
+        picks = await _generate_picks(
+            client,
+            GEMINI_URL.format(model=model),
+            headers,
+            payload,
             {p.id for p in body.places},
             body.top_k,
-            categories={p.id: p.category for p in body.places},
+            {p.id: p.category for p in body.places},
         )
-    except (ValueError, AttributeError) as e:
-        logger.warning("Gemini output invalid: %s", e)
-        raise HTTPException(502, "Phản hồi AI không hợp lệ") from e
-
-    if not picks:
-        raise HTTPException(502, "AI không đưa ra được gợi ý hợp lệ")
 
     return RecommendOut(
         items=[

@@ -12,7 +12,8 @@ import '../features/notes/presentation/cubit/notes_cubit.dart';
 import '../features/sync/presentation/cubit/sync_cubit.dart';
 import 'auth_sync_coordinator.dart';
 import 'theme/app_theme.dart';
-
+import 'package:latlong2/latlong.dart';
+import '../features/places/presentation/cubit/ai_places_cubit.dart';
 class SmartTravelJournalApp extends StatelessWidget {
   const SmartTravelJournalApp({super.key});
 
@@ -24,6 +25,10 @@ class SmartTravelJournalApp extends StatelessWidget {
         providers: <BlocProvider<dynamic>>[
           BlocProvider<LocationCubit>(
             create: (_) => sl<LocationCubit>()..locate(),
+          ),
+          BlocProvider<AiPlacesCubit>(
+            create: (_) =>
+                sl<AiPlacesCubit>(param1: const LatLng(10.7769, 106.7009)),
           ),
           BlocProvider<NotesCubit>(
             create: (_) => sl<NotesCubit>()..load(),

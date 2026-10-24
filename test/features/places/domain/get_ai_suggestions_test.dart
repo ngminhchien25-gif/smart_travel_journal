@@ -18,6 +18,8 @@ class FakePlaces implements PlaceRepository {
   List<PlaceDistance> result = <PlaceDistance>[];
   Failure? failure;
   int calls = 0;
+
+  int networkCalls = 0;
   bool? lastForce;
 
   @override
@@ -25,8 +27,10 @@ class FakePlaces implements PlaceRepository {
     LatLng origin,
     double radiusM, {
     bool forceRefresh = false,
+    bool cacheOnly = false,
   }) async {
     calls++;
+    if (!cacheOnly) networkCalls++;
     lastForce = forceRefresh;
     return failure != null
         ? Left<Failure, List<PlaceDistance>>(failure!)
@@ -395,7 +399,67 @@ void main() {
 
   group('cache kết quả AI', () {
     setUp(() => places.result = <PlaceDistance>[pd('p1', 100), pd('p2', 200)]);
+        test('cache còn hạn: không gọi mạng lấy địa điểm, không gọi AI', () async {
+      cache.store[keyFor()] = CachedPicks(
+        generatedAt: clockNow.toUtc().subtract(const Duration(hours: 1)),
+        picks: const <AiPick>[AiPick(placeId: 'p2', score: 0.8, reason: 'đã lưu')],
+      );
 
+      await run();
+
+      expect(places.networkCalls, 0);
+      expect(ai.calls, 0);
+    });
+
+    test('nơi trong cache nay đã có ghi chú: bỏ nơi đó, hụt cache thì hỏi lại AI', () async {
+      cache.store[keyFor()] = CachedPicks(
+        generatedAt: clockNow.toUtc().subtract(const Duration(hours: 1)),
+        picks: const <AiPick>[AiPick(placeId: 'p2', score: 0.8, reason: 'đã lưu')],
+      );
+      notes.store.add(note('n1', at: placePos(200))); // trùng p2
+
+      await run();
+
+      expect(ai.calls, 1);
+    });
+
+    test('cacheOnly có cache: trả kết quả, không gọi mạng và AI', () async {
+      cache.store[keyFor()] = CachedPicks(
+        generatedAt: clockNow.toUtc().subtract(const Duration(hours: 1)),
+        picks: const <AiPick>[AiPick(placeId: 'p1', score: 0.8, reason: 'đã lưu')],
+      );
+
+      final List<AiSuggestion> r = unwrap(await build()(
+        const GetAiSuggestionsParams(origin: origin, cacheOnly: true),
+      ));
+
+      expect(r.single.place.id, 'p1');
+      expect(places.networkCalls, 0);
+      expect(ai.calls, 0);
+    });
+
+    test('cacheOnly không có cache: trả CacheFailure, không gọi mạng và AI', () async {
+      final Failure f = unwrapLeft(await build()(
+        const GetAiSuggestionsParams(origin: origin, cacheOnly: true),
+      ));
+
+      expect(f, isA<CacheFailure>());
+      expect(places.networkCalls, 0);
+      expect(ai.calls, 0);
+    });
+
+    test('cacheOnly với cache hết hạn: coi như không có', () async {
+      cache.store[keyFor()] = CachedPicks(
+        generatedAt: clockNow.toUtc().subtract(const Duration(hours: 7)),
+        picks: const <AiPick>[AiPick(placeId: 'p1', score: 0.8, reason: 'cũ')],
+      );
+
+      final Failure f = unwrapLeft(await build()(
+        const GetAiSuggestionsParams(origin: origin, cacheOnly: true),
+      ));
+
+      expect(f, isA<CacheFailure>());
+    });
     test('thành công: lưu đúng khóa, chỉ các lựa chọn hợp lệ', () async {
       await run();
 

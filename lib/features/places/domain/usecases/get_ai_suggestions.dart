@@ -1,12 +1,13 @@
 import 'package:equatable/equatable.dart';
 import 'package:fpdart/fpdart.dart';
 import 'package:latlong2/latlong.dart';
-import '../../../notes/domain/entities/note_category.dart';
+
 import '../../../../core/error/failures.dart';
 import '../../../../core/geo/geo_utils.dart';
 import '../../../../core/usecases/usecase.dart';
 import '../../../../core/utils/either_x.dart';
 import '../../../notes/domain/entities/note.dart';
+import '../../../notes/domain/entities/note_category.dart';
 import '../../../notes/domain/repositories/note_repository.dart';
 import '../../../recommendation/domain/entities/time_slot.dart';
 import '../../../recommendation/domain/recommendation_engine.dart';
@@ -22,6 +23,7 @@ class GetAiSuggestionsParams extends Equatable {
     this.radiusM = 1000,
     this.topK = 12,
     this.forceRefresh = false,
+    this.cacheOnly = false,
   });
 
   final LatLng origin;
@@ -30,8 +32,11 @@ class GetAiSuggestionsParams extends Equatable {
 
   final bool forceRefresh;
 
+  final bool cacheOnly;
+
   @override
-  List<Object?> get props => <Object?>[origin, radiusM, topK, forceRefresh];
+  List<Object?> get props =>
+      <Object?>[origin, radiusM, topK, forceRefresh, cacheOnly];
 }
 
 class GetAiSuggestions
@@ -52,7 +57,9 @@ class GetAiSuggestions
   static const Duration cacheTtl = Duration(hours: 6);
 
   static const int maxCandidates = 50;
+
   static const int maxPerCategory = 15;
+
   static const double savedNoteRadiusM = 25;
 
   final PlaceRepository _places;
@@ -80,42 +87,39 @@ class GetAiSuggestions
     final DateTime now = _clock().toLocal();
     final DateTime nowUtc = now.toUtc();
     final TimeSlot slot = TimeSlot.fromHour(now.hour);
+    final String key = cacheKey(p.origin, p.radiusM, slot);
 
-    final Either<Failure, List<PlaceDistance>> placesR =
-        await _places.getPlacesNear(p.origin, p.radiusM, forceRefresh: p.forceRefresh);
-    if (placesR.isLeft()) {
-      return Left<Failure, List<AiSuggestion>>(placesR.leftOrNull!);
-    }
     final Either<Failure, List<Note>> notesR = await _notes.getNotes();
     if (notesR.isLeft()) {
       return Left<Failure, List<AiSuggestion>>(notesR.leftOrNull!);
     }
     final List<Note> notes = notesR.rightOrNull!;
 
-    final List<PlaceDistance> candidates = _balanced(
-      placesR.rightOrNull!
-          .where((PlaceDistance pd) => !_alreadySaved(pd.place, notes))
-          .toList(),
-    );
+    if (!p.forceRefresh) {
+      final List<AiSuggestion> hit = await _fromCache(p, key, notes, nowUtc);
+      if (hit.isNotEmpty) return Right<Failure, List<AiSuggestion>>(hit);
+    }
+    if (p.cacheOnly) {
+      return const Left<Failure, List<AiSuggestion>>(
+        CacheFailure('Chưa có gợi ý đã lưu'),
+      );
+    }
+
+    final Either<Failure, List<PlaceDistance>> placesR = await _places
+        .getPlacesNear(p.origin, p.radiusM, forceRefresh: p.forceRefresh);
+    if (placesR.isLeft()) {
+      return Left<Failure, List<AiSuggestion>>(placesR.leftOrNull!);
+    }
+
+    final List<PlaceDistance> candidates =
+        _balanced(_unsaved(placesR.rightOrNull!, notes));
     if (candidates.isEmpty) {
       return const Right<Failure, List<AiSuggestion>>(<AiSuggestion>[]);
     }
 
-    final String key = cacheKey(p.origin, p.radiusM, slot);
     final Map<String, PlaceDistance> byId = <String, PlaceDistance>{
       for (final PlaceDistance c in candidates) c.place.id: c,
     };
-
-    if (!p.forceRefresh) {
-      final CachedPicks? cached = (await _cache.read(key)).rightOrNull;
-      if (cached != null && nowUtc.difference(cached.generatedAt) < cacheTtl) {
-        final List<AiSuggestion> hit =
-            _join(cached.picks, byId, cached.generatedAt);
-        if (hit.isNotEmpty) {
-          return Right<Failure, List<AiSuggestion>>(hit.take(p.topK).toList());
-        }
-      }
-    }
 
     final bool useProfile = notes.length >= _engine.config.minNotesForProfile;
     final Either<Failure, List<AiPick>> picksR = await _ai.recommend(AiContext(
@@ -148,9 +152,38 @@ class GetAiSuggestions
     return Right<Failure, List<AiSuggestion>>(suggestions.take(p.topK).toList());
   }
 
+  Future<List<AiSuggestion>> _fromCache(
+    GetAiSuggestionsParams p,
+    String key,
+    List<Note> notes,
+    DateTime nowUtc,
+  ) async {
+    final CachedPicks? cached = (await _cache.read(key)).rightOrNull;
+    if (cached == null || nowUtc.difference(cached.generatedAt) >= cacheTtl) {
+      return const <AiSuggestion>[];
+    }
+
+    final List<PlaceDistance>? local = (await _places.getPlacesNear(
+      p.origin,
+      p.radiusM,
+      cacheOnly: true,
+    ))
+        .rightOrNull;
+    if (local == null) return const <AiSuggestion>[];
+
+    final Map<String, PlaceDistance> byId = <String, PlaceDistance>{
+      for (final PlaceDistance pd in _unsaved(local, notes)) pd.place.id: pd,
+    };
+    return _join(cached.picks, byId, cached.generatedAt).take(p.topK).toList();
+  }
+
+  List<PlaceDistance> _unsaved(List<PlaceDistance> places, List<Note> notes) =>
+      places.where((PlaceDistance pd) => !_alreadySaved(pd.place, notes)).toList();
+
   bool _alreadySaved(Place place, List<Note> notes) => notes.any(
         (Note n) => haversineM(n.position, place.position) <= savedNoteRadiusM,
       );
+
   List<PlaceDistance> _balanced(List<PlaceDistance> places) {
     final List<PlaceDistance> nearestFirst = List<PlaceDistance>.of(places)
       ..sort((PlaceDistance a, PlaceDistance b) => a.distanceM.compareTo(b.distanceM));
@@ -177,6 +210,7 @@ class GetAiSuggestions
     return out
       ..sort((PlaceDistance a, PlaceDistance b) => a.distanceM.compareTo(b.distanceM));
   }
+
   List<AiSuggestion> _join(
     List<AiPick> picks,
     Map<String, PlaceDistance> byId,

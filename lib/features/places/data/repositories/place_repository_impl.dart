@@ -38,6 +38,7 @@ class PlaceRepositoryImpl implements PlaceRepository {
     LatLng origin,
     double radiusM, {
     bool forceRefresh = false,
+    bool cacheOnly = false,
   }) async {
     try {
       final LatLng center = roundedOrigin(origin);
@@ -48,8 +49,9 @@ class PlaceRepositoryImpl implements PlaceRepository {
           fetchedAt != null && nowMs - fetchedAt < areaTtl.inMilliseconds;
 
       Failure? remoteFailure;
-      String source = fresh && !forceRefresh ? 'dùng dữ liệu đã lưu' : 'vừa tải';
-      if (forceRefresh || !fresh) {
+      String source =
+          cacheOnly || (fresh && !forceRefresh) ? 'dùng dữ liệu đã lưu' : 'vừa tải';
+      if (!cacheOnly && (forceRefresh || !fresh)) {
         final Either<Failure, List<PlaceModel>> r = await _remote.fetchNearby(
           center: center,
           radiusM: radiusM + fetchMarginM,

@@ -186,7 +186,7 @@ class _AiPlacesViewState extends State<AiPlacesView> {
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
-              'Không có địa điểm nào trong ${radiusLabel(s.expandedFromM!)}, '
+              'Không có gợi ý mới trong ${radiusLabel(s.expandedFromM!)}, '
               'đã mở rộng lên ${radiusLabel(s.radiusM)}.',
               key: const ValueKey<String>('ai_expanded_note'),
               style: text.bodySmall,
