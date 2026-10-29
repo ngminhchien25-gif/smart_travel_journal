@@ -48,7 +48,7 @@ dependencies:
   dio: ^5.7.0
   connectivity_plus: ^6.0.5
   image_picker: ^1.1.2
-  path_provider: ^2.1.4
+  path_provider: ^2.1.6
   geolocator: ^13.0.1
   flutter_background_service: ^5.0.10
   permission_handler: ^11.3.1

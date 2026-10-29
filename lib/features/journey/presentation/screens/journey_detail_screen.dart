@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
-
+import '../../../insights/presentation/screens/trip_diary_screen.dart';
 import '../../../../core/map/app_tile_layer.dart';
 import '../../../notes/domain/entities/note.dart';
 import '../../../notes/presentation/cubit/notes_cubit.dart';
@@ -74,7 +74,18 @@ class _JourneyDetailScreenState extends State<JourneyDetailScreen> {
         j.points.map((TrackPoint p) => p.position).toList();
 
     return Scaffold(
-      appBar: AppBar(title: Text(j.name)),
+      appBar: AppBar(
+        title: Text(j.name),
+        actions: <Widget>[
+          IconButton(
+            key: const ValueKey<String>('open_trip_diary'),
+            tooltip: 'Nhật ký tự động',
+            icon: const Icon(Icons.auto_stories_outlined),
+            onPressed: () =>
+                openTripDiary(context, j, tileProvider: widget.tileProvider),
+          ),
+        ],
+      ),
       body: BlocBuilder<NotesCubit, NotesState>(
         buildWhen: (NotesState p, NotesState c) => p.notes != c.notes,
         builder: (BuildContext context, NotesState notesState) {

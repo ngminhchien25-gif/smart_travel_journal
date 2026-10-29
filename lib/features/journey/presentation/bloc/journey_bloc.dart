@@ -29,7 +29,11 @@ class JourneyBloc extends Bloc<JourneyEvent, JourneyState> {
     required DiscardJourney discardJourney,
     required GetActiveJourney getActiveJourney,
     required GetActiveTrack getActiveTrack,
-  })  : _tracker = tracker,
+    Future<void> Function(String journeyId, int timestampMs, String mode)? onModeLabel,
+    Future<String?> Function(String journeyId)? readModeLabel,
+  })  : _onModeLabel = onModeLabel,
+        _readModeLabel = readModeLabel,
+        _tracker = tracker,
         _startJourney = startJourney,
         _recordTrackPoint = recordTrackPoint,
         _finishJourney = finishJourney,
@@ -42,6 +46,7 @@ class JourneyBloc extends Bloc<JourneyEvent, JourneyState> {
     on<JourneyStopRequested>(_onStop);
     on<JourneyPointReceived>(_onPoint, transformer: sequential());
     on<JourneyTrackingFailed>(_onTrackingFailed);
+    on<JourneyModeSelected>(_onModeSelected);
   }
 
   final LocationTracker _tracker;
@@ -51,6 +56,11 @@ class JourneyBloc extends Bloc<JourneyEvent, JourneyState> {
   final DiscardJourney _discardJourney;
   final GetActiveJourney _getActiveJourney;
   final GetActiveTrack _getActiveTrack;
+
+  final Future<void> Function(String journeyId, int timestampMs, String mode)?
+      _onModeLabel;
+
+  final Future<String?> Function(String journeyId)? _readModeLabel;
 
   StreamSubscription<TrackPoint>? _subscription;
 
@@ -85,12 +95,14 @@ class JourneyBloc extends Bloc<JourneyEvent, JourneyState> {
     final List<LatLng> path =
         points.map((TrackPoint p) => p.position).toList();
 
+    final String? mode = await _readModeLabel?.call(active.id);
     emit(JourneyState(
       status: JourneyStatus.recording,
       journey: active,
       path: path,
       distanceM: trackLengthM(path),
       pointCount: points.length,
+      modeLabel: mode,
     ));
     _subscribe(active.id);
   }
@@ -171,7 +183,24 @@ class JourneyBloc extends Bloc<JourneyEvent, JourneyState> {
       _subscribe(journey.id);
     }
   }
+    Future<void> _onModeSelected(
+    JourneyModeSelected event,
+    Emitter<JourneyState> emit,
+  ) async {
+    final Journey? journey = state.journey;
+    if (!state.isRecording || journey == null) return;
 
+    try {
+      await _onModeLabel?.call(
+        journey.id,
+        DateTime.now().toUtc().millisecondsSinceEpoch,
+        event.mode,
+      );
+    } on Object {
+      // bỏ qua
+    }
+    emit(state.copyWith(modeLabel: event.mode));
+  }
   void _onTrackingFailed(
     JourneyTrackingFailed event,
     Emitter<JourneyState> emit,

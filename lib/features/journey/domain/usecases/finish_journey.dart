@@ -23,9 +23,12 @@ class FinishJourney implements UseCase<Journey, FinishJourneyParams> {
     this._repository, {
     this.epsilonM = 5,
     DateTime Function()? clock,
+    this.onRawTrack,
   }) : _clock = clock ?? DateTime.now;
 
   final JourneyRepository _repository;
+
+  final Future<void> Function(String journeyId, List<TrackPoint> raw)? onRawTrack;
 
   final double epsilonM;
   final DateTime Function() _clock;
@@ -50,6 +53,11 @@ class FinishJourney implements UseCase<Journey, FinishJourneyParams> {
       return const Left<Failure, Journey>(
         ValidationFailure('Hành trình quá ngắn để lưu'),
       );
+    }
+
+    try {
+      await onRawTrack?.call(p.journeyId, raw);
+    } on Object {
     }
 
     final double distanceM = trackLengthM(

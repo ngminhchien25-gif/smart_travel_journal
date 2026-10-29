@@ -14,6 +14,7 @@ class JourneyState extends Equatable {
     this.pointCount = 0,
     this.errorMessage,
     this.lastFinished,
+    this.modeLabel,
   });
 
   final JourneyStatus status;
@@ -27,6 +28,8 @@ class JourneyState extends Equatable {
 
   final Journey? lastFinished;
 
+  final String? modeLabel;
+
   bool get isRecording => status == JourneyStatus.recording;
 
   JourneyState copyWith({
@@ -36,6 +39,7 @@ class JourneyState extends Equatable {
     double? distanceM,
     int? pointCount,
     String? errorMessage,
+    String? modeLabel,
     bool clearError = false,
   }) {
     return JourneyState(
@@ -46,11 +50,13 @@ class JourneyState extends Equatable {
       pointCount: pointCount ?? this.pointCount,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       lastFinished: lastFinished,
+      modeLabel: modeLabel ?? this.modeLabel,
     );
   }
 
   @override
   List<Object?> get props => <Object?>[
         status, journey, path, distanceM, pointCount, errorMessage, lastFinished,
+        modeLabel,
       ];
 }

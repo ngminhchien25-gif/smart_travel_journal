@@ -43,3 +43,11 @@ class JourneyTrackingFailed extends JourneyEvent {
   @override
   List<Object?> get props => <Object?>[message];
 }
+class JourneyModeSelected extends JourneyEvent {
+  const JourneyModeSelected(this.mode);
+
+  final String mode;
+
+  @override
+  List<Object?> get props => <Object?>[mode];
+}

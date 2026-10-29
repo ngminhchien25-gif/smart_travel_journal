@@ -13,7 +13,8 @@ import 'domain/usecases/get_journeys.dart';
 import 'domain/usecases/record_track_point.dart';
 import 'domain/usecases/start_journey.dart';
 import 'presentation/bloc/journey_bloc.dart';
-
+import '../insights/domain/trip_archive.dart';
+import 'domain/entities/track_point.dart';
 Future<void> initJourney(GetIt sl) async {
   final boxes = await openJourneyBoxes();
 
@@ -28,7 +29,11 @@ Future<void> initJourney(GetIt sl) async {
     ..registerLazySingleton<LocationTracker>(GeolocatorLocationTracker.new)
     ..registerLazySingleton(() => StartJourney(sl()))
     ..registerLazySingleton(() => RecordTrackPoint(sl()))
-    ..registerLazySingleton(() => FinishJourney(sl()))
+    ..registerLazySingleton(() => FinishJourney(
+          sl(),
+          onRawTrack: (String id, List<TrackPoint> raw) =>
+              sl<TripArchive>().saveRaw(id, raw),
+        ))
     ..registerLazySingleton(() => DiscardJourney(sl()))
     ..registerLazySingleton(() => GetActiveJourney(sl()))
     ..registerLazySingleton(() => GetActiveTrack(sl()))
@@ -43,5 +48,8 @@ Future<void> initJourney(GetIt sl) async {
           discardJourney: sl(),
           getActiveJourney: sl(),
           getActiveTrack: sl(),
+          onModeLabel: (String id, int t, String m) =>
+              sl<TripArchive>().addLabel(id, t, m),
+          readModeLabel: (String id) async => sl<TripArchive>().currentLabel(id),
         ));
 }

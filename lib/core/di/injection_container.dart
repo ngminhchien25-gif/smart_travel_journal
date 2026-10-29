@@ -14,7 +14,7 @@ import '../network/dio_client.dart';
 import '../network/network_info.dart';
 import '../storage/hive_boxes.dart';
 import '../storage/token_storage.dart';
-
+import '../../features/insights/insights_injection.dart';
 final GetIt sl = GetIt.instance;
 
 Future<void> configureDependencies() async {
@@ -35,6 +35,7 @@ Future<void> configureDependencies() async {
   registerMapJournalDependencies(sl);
   await initNotes(sl);
   await initJourney(sl);
+  await initInsights(sl);
   await initRecommendation(sl);
   await initPlaces(sl);
   await initSync(sl);
