@@ -1,5 +1,8 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:fpdart/fpdart.dart';
 
+import '../../../../core/error/failures.dart';
+import '../../../../core/utils/either_x.dart';
 import '../../../journey/domain/entities/journey.dart';
 import '../../../journey/domain/entities/track_point.dart';
 import '../../domain/mode_classifier.dart';
@@ -7,6 +10,7 @@ import '../../domain/stay_namer.dart';
 import '../../domain/trip_analysis.dart';
 import '../../domain/trip_archive.dart';
 import '../../domain/trip_correction.dart';
+import '../../domain/trip_narrative.dart';
 import 'trip_diary_state.dart';
 
 class TripDiaryCubit extends Cubit<TripDiaryState> {
@@ -15,16 +19,22 @@ class TripDiaryCubit extends Cubit<TripDiaryState> {
     required TripCorrectionStore corrections,
     required StayNamer namer,
     required ModeClassifier classifier,
+    TripNarrator? narrator,
+    TripNarrativeStore? narratives,
   })  : _archive = archive,
         _corrections = corrections,
         _namer = namer,
         _classifier = classifier,
+        _narrator = narrator,
+        _narratives = narratives,
         super(const TripDiaryState());
 
   final TripArchive _archive;
   final TripCorrectionStore _corrections;
   final StayNamer _namer;
   final ModeClassifier _classifier;
+  final TripNarrator? _narrator;
+  final TripNarrativeStore? _narratives;
 
   String? _journeyId;
 
@@ -85,6 +95,70 @@ class TripDiaryCubit extends Cubit<TripDiaryState> {
     if (isClosed) return;
     emit(state.copyWith(
       corrections: <TripCorrection>[...state.corrections, c],
+    ));
+  }
+
+  Future<void> narrate({bool force = false}) async {
+    final String? id = _journeyId;
+    if (id == null || state.status != TripDiaryStatus.ready) return;
+    if (state.narrativeStatus == NarrativeStatus.loading) return;
+
+    final DiaryRequest? request = buildDiaryRequest(
+      segments: state.segments,
+      places: state.places,
+      corrections: state.corrections,
+    );
+    if (request == null) return;
+
+    if (!force) {
+      final StoredNarrative? cached = _narratives?.read(id);
+      if (cached != null && cached.fingerprint == request.fingerprint) {
+        emit(state.copyWith(
+          narrative: cached.narrative,
+          narrativeStatus: NarrativeStatus.ready,
+          clearNarrativeNote: true,
+        ));
+        return;
+      }
+    }
+
+    final TripNarrator? narrator = _narrator;
+    if (narrator == null) {
+      emit(state.copyWith(
+        narrative: templateNarrative(request),
+        narrativeStatus: NarrativeStatus.ready,
+        clearNarrativeNote: true,
+      ));
+      return;
+    }
+
+    emit(state.copyWith(
+      narrativeStatus: NarrativeStatus.loading,
+      clearNarrativeNote: true,
+    ));
+    final Either<Failure, TripNarrative> result = await narrator.narrate(request);
+    if (isClosed || _journeyId != id) return;
+
+    final TripNarrative? ai = result.rightOrNull;
+    if (ai == null) {
+      emit(state.copyWith(
+        narrative: templateNarrative(request),
+        narrativeStatus: NarrativeStatus.ready,
+        narrativeNote: 'Chưa gọi được AI (${result.leftOrNull?.message}). '
+            'Đang dùng bản tóm tắt tự động.',
+      ));
+      return;
+    }
+
+    try {
+      await _narratives?.save(id, StoredNarrative(request.fingerprint, ai));
+    } on Object {
+    }
+    if (isClosed || _journeyId != id) return;
+    emit(state.copyWith(
+      narrative: ai,
+      narrativeStatus: NarrativeStatus.ready,
+      clearNarrativeNote: true,
     ));
   }
 }

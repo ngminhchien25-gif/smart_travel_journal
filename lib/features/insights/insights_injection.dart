@@ -1,7 +1,12 @@
 import 'package:get_it/get_it.dart';
 import 'package:hive/hive.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:dio/dio.dart';
 
+import '../places/data/ai_config.dart';
+import 'data/ai_trip_narrator_impl.dart';
+import 'data/hive_trip_narrative_store.dart';
+import 'domain/trip_narrative.dart';
 import '../../core/utils/either_x.dart';
 import '../notes/domain/entities/note.dart';
 import '../notes/domain/repositories/note_repository.dart';
@@ -18,52 +23,73 @@ import 'domain/trip_exporter.dart';
 import 'presentation/cubit/trip_diary_cubit.dart';
 
 Future<void> initInsights(GetIt sl) async {
-  final Box<String> archiveBox =
-      await Hive.openBox<String>(HiveTripArchive.boxName);
-  final Box<String> correctionBox =
-      await Hive.openBox<String>(HiveTripCorrectionStore.boxName);
+  final Box<String> archiveBox = await Hive.openBox<String>(
+    HiveTripArchive.boxName,
+  );
+  final Box<String> correctionBox = await Hive.openBox<String>(
+    HiveTripCorrectionStore.boxName,
+  );
+  final Box<String> narrativeBox = await Hive.openBox<String>(
+    HiveTripNarrativeStore.boxName,
+  );
 
   sl
     ..registerLazySingleton<TripArchive>(() => HiveTripArchive(archiveBox))
     ..registerLazySingleton<TripCorrectionStore>(
       () => HiveTripCorrectionStore(correctionBox),
     )
-    ..registerLazySingleton(() => TripExporter(
-          getJourneys: sl(),
-          archive: sl(),
-          directory: defaultExportDirectory,
-          corrections: sl<TripCorrectionStore>(),
-        ))
-    ..registerLazySingleton(() => StayNamer(
-          notes: () async => <NamedPlace>[
-            for (final Note n
-                in (await sl<NoteRepository>().getNotes()).rightOrNull ??
-                    <Note>[])
-              if (!n.isDeleted)
-                NamedPlace(
-                  name: n.title,
-                  position: n.position,
-                  category: n.category,
-                  fromNote: true,
-                ),
-          ],
-          osm: (LatLng center, double radiusM) async => <NamedPlace>[
-            for (final PlaceDistance d
-                in (await sl<PlaceRepository>().getPlacesNear(center, radiusM))
-                        .rightOrNull ??
-                    <PlaceDistance>[])
+    ..registerLazySingleton(
+      () => TripExporter(
+        getJourneys: sl(),
+        archive: sl(),
+        directory: defaultExportDirectory,
+        corrections: sl<TripCorrectionStore>(),
+      ),
+    )
+    ..registerLazySingleton(
+      () => StayNamer(
+        notes: () async => <NamedPlace>[
+          for (final Note n
+              in (await sl<NoteRepository>().getNotes()).rightOrNull ??
+                  <Note>[])
+            if (!n.isDeleted)
               NamedPlace(
-                name: d.place.name,
-                position: d.place.position,
-                category: d.place.category,
-                fromNote: false,
+                name: n.title,
+                position: n.position,
+                category: n.category,
+                fromNote: true,
               ),
-          ],
-        ))
-    ..registerFactory(() => TripDiaryCubit(
-          archive: sl(),
-          corrections: sl(),
-          namer: sl(),
-          classifier: ModeClassifier.bundled,
-        ));
+        ],
+        osm: (LatLng center, double radiusM) async => <NamedPlace>[
+          for (final PlaceDistance d
+              in (await sl<PlaceRepository>().getPlacesNear(
+                    center,
+                    radiusM,
+                  )).rightOrNull ??
+                  <PlaceDistance>[])
+            NamedPlace(
+              name: d.place.name,
+              position: d.place.position,
+              category: d.place.category,
+              fromNote: false,
+            ),
+        ],
+      ),
+    )
+    ..registerLazySingleton<TripNarrativeStore>(
+      () => HiveTripNarrativeStore(narrativeBox),
+    )
+    ..registerLazySingleton<TripNarrator>(
+      () => AiTripNarratorImpl(sl<Dio>(), const AiConfig()),
+    )
+    ..registerFactory(
+      () => TripDiaryCubit(
+        archive: sl(),
+        corrections: sl(),
+        namer: sl(),
+        classifier: ModeClassifier.bundled,
+        narrator: sl(),
+        narratives: sl(),
+      ),
+    );
 }

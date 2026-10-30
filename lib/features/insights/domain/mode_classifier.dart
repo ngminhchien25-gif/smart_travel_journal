@@ -56,8 +56,15 @@ class DecisionTree {
 }
 
 class ModeClassifier {
-  const ModeClassifier(this.tree, this.classes);
+  const ModeClassifier(
+    this.tree,
+    this.treeClasses, {
+    this.mergeInto = const <String, String>{},
+  });
 
+  /// Cây đi kèm app. Xe buýt được gộp vào xe cơ giới vì GPS không phân biệt tin cậy được hai loại
+  /// này: trên GeoLife 31% xe cơ giới bị nhận nhầm thành xe buýt; trên chuyến xe máy thật ở
+  /// TP.HCM, sau khi gộp đúng 8/9 cửa sổ so với 0/9 trước đó.
   static const ModeClassifier bundled = ModeClassifier(
     DecisionTree(
       feature: kTreeFeature,
@@ -68,15 +75,42 @@ class ModeClassifier {
       proba: kTreeProba,
     ),
     kModeClasses,
+    mergeInto: <String, String>{'bus': 'motor'},
   );
 
   final DecisionTree tree;
-  final List<String> classes;
 
-  String predict(List<double> features) => classes[tree.predict(features)];
+  /// Mọi nhóm cây biết, theo thứ tự cột xác suất của cây.
+  final List<String> treeClasses;
 
-  List<double> predictProba(List<double> features) =>
-      tree.predictProba(features);
+  /// Nhóm A gộp vào nhóm B: xác suất của A được cộng vào B.
+  final Map<String, String> mergeInto;
+
+  /// Các nhóm đầu ra sau khi gộp.
+  List<String> get classes => <String>[
+    for (final String c in treeClasses)
+      if (!mergeInto.containsKey(c)) c,
+  ];
+
+  List<double> predictProba(List<double> features) {
+    final List<double> raw = tree.predictProba(features);
+    final List<String> out = classes;
+    final List<double> merged = List<double>.filled(out.length, 0);
+    for (int i = 0; i < raw.length; i++) {
+      final String target = mergeInto[treeClasses[i]] ?? treeClasses[i];
+      merged[out.indexOf(target)] += raw[i];
+    }
+    return merged;
+  }
+
+  String predict(List<double> features) {
+    final List<double> p = predictProba(features);
+    int best = 0;
+    for (int i = 1; i < p.length; i++) {
+      if (p[i] > p[best]) best = i;
+    }
+    return classes[best];
+  }
 }
 
 class ModeWindow extends Equatable {
@@ -96,16 +130,15 @@ class ModeWindow extends Equatable {
   final List<double> proba;
 
   ModeWindow withMode(String newMode) => ModeWindow(
-        startMs: startMs,
-        endMs: endMs,
-        mode: newMode,
-        features: features,
-        proba: proba,
-      );
+    startMs: startMs,
+    endMs: endMs,
+    mode: newMode,
+    features: features,
+    proba: proba,
+  );
 
   @override
-  List<Object?> get props =>
-      <Object?>[startMs, endMs, mode, features, proba];
+  List<Object?> get props => <Object?>[startMs, endMs, mode, features, proba];
 }
 
 List<ModeWindow> classifyTrack(
@@ -132,13 +165,15 @@ List<ModeWindow> classifyTrack(
     if (t[e - 1] - t[s] >= 0.5 * windowSec) {
       final List<double>? f = motionFeaturesOf(pts.sublist(s, e));
       if (f != null) {
-        out.add(ModeWindow(
-          startMs: pts[s].timestamp.millisecondsSinceEpoch,
-          endMs: pts[e - 1].timestamp.millisecondsSinceEpoch,
-          mode: classifier.predict(f),
-          features: f,
-          proba: classifier.predictProba(f),
-        ));
+        out.add(
+          ModeWindow(
+            startMs: pts[s].timestamp.millisecondsSinceEpoch,
+            endMs: pts[e - 1].timestamp.millisecondsSinceEpoch,
+            mode: classifier.predict(f),
+            features: f,
+            proba: classifier.predictProba(f),
+          ),
+        );
       }
     }
     s = e;

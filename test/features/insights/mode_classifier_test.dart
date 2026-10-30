@@ -13,37 +13,47 @@ const DecisionTree toyTree = DecisionTree(
   klass: <int>[0, 0, 3],
   proba: <double>[0.25, 0.25, 0.25, 0.25, 1, 0, 0, 0, 0, 0, 0, 1],
 );
-const ModeClassifier toy =
-    ModeClassifier(toyTree, <String>['walk', 'bike', 'bus', 'motor']);
+const ModeClassifier toy = ModeClassifier(toyTree, <String>[
+  'walk',
+  'bike',
+  'bus',
+  'motor',
+]);
 
 List<TrackPoint> track({
   required double speed,
   required int count,
   double stepSec = 5,
   int startSec = 0,
-}) =>
-    <TrackPoint>[
-      for (int i = 0; i < count; i++)
-        TrackPoint(
-          position: LatLng(10.0 + speed * stepSec * i / 111320.0, 106.7),
-          accuracyM: 5,
-          timestamp: DateTime.utc(2026, 10, 26, 8)
-              .add(Duration(milliseconds: ((startSec + i * stepSec) * 1000).round())),
-        ),
-    ];
+}) => <TrackPoint>[
+  for (int i = 0; i < count; i++)
+    TrackPoint(
+      position: LatLng(10.0 + speed * stepSec * i / 111320.0, 106.7),
+      accuracyM: 5,
+      timestamp: DateTime.utc(
+        2026,
+        10,
+        26,
+        8,
+      ).add(Duration(milliseconds: ((startSec + i * stepSec) * 1000).round())),
+    ),
+];
 
 void main() {
   group('motionFeatures', () {
-    test('đi thẳng đều: tốc độ đúng, không gia tốc, không đổi hướng, không dừng', () {
-      final List<double> f = motionFeaturesOf(track(speed: 1.4, count: 12))!;
+    test(
+      'đi thẳng đều: tốc độ đúng, không gia tốc, không đổi hướng, không dừng',
+      () {
+        final List<double> f = motionFeaturesOf(track(speed: 1.4, count: 12))!;
 
-      expect(f[kModeFeatureOrder.indexOf('v_mean')], closeTo(1.4, 0.01));
-      expect(f[kModeFeatureOrder.indexOf('v_std')], closeTo(0, 1e-6));
-      expect(f[kModeFeatureOrder.indexOf('a_abs_mean')], closeTo(0, 1e-6));
-      expect(f[kModeFeatureOrder.indexOf('heading_rate')], closeTo(0, 1e-6));
-      expect(f[kModeFeatureOrder.indexOf('stop_ratio')], 0);
-      expect(f[kModeFeatureOrder.indexOf('sinuosity')], closeTo(1, 1e-6));
-    });
+        expect(f[kModeFeatureOrder.indexOf('v_mean')], closeTo(1.4, 0.01));
+        expect(f[kModeFeatureOrder.indexOf('v_std')], closeTo(0, 1e-6));
+        expect(f[kModeFeatureOrder.indexOf('a_abs_mean')], closeTo(0, 1e-6));
+        expect(f[kModeFeatureOrder.indexOf('heading_rate')], closeTo(0, 1e-6));
+        expect(f[kModeFeatureOrder.indexOf('stop_ratio')], 0);
+        expect(f[kModeFeatureOrder.indexOf('sinuosity')], closeTo(1, 1e-6));
+      },
+    );
 
     test('đứng yên: dừng 100%, không đổi hướng, độ quanh co 0', () {
       final List<double> f = motionFeaturesOf(track(speed: 0, count: 12))!;
@@ -82,8 +92,7 @@ void main() {
   });
 
   group('DecisionTree', () {
-    List<double> withP85(double v) =>
-        <double>[0, 0, v, 0, 0, 0, 0, 0, 0, 0];
+    List<double> withP85(double v) => <double>[0, 0, v, 0, 0, 0, 0, 0, 0, 0];
 
     test('predictProba trả xác suất các nhóm ở nút lá', () {
       expect(toyTree.predictProba(withP85(1.0)), <double>[1, 0, 0, 0]);
@@ -104,14 +113,20 @@ void main() {
 
   group('classifyTrack', () {
     test('đi bộ 3 phút: ba cửa sổ, đều là walk', () {
-      final List<ModeWindow> w = classifyTrack(track(speed: 1.4, count: 36), toy);
+      final List<ModeWindow> w = classifyTrack(
+        track(speed: 1.4, count: 36),
+        toy,
+      );
 
       expect(w, hasLength(3));
       expect(w.map((ModeWindow e) => e.mode), everyElement('walk'));
     });
 
     test('chạy nhanh: phân loại là motor', () {
-      final List<ModeWindow> w = classifyTrack(track(speed: 12, count: 24), toy);
+      final List<ModeWindow> w = classifyTrack(
+        track(speed: 12, count: 24),
+        toy,
+      );
 
       expect(w, isNotEmpty);
       expect(w.map((ModeWindow e) => e.mode), everyElement('motor'));
@@ -131,14 +146,17 @@ void main() {
     test('cửa sổ cuối quá ngắn (dưới nửa cửa sổ) bị bỏ', () {
       final List<TrackPoint> pts = <TrackPoint>[
         ...track(speed: 1.4, count: 36),
-        ...track(speed: 1.4, count: 2, startSec: 182), 
+        ...track(speed: 1.4, count: 2, startSec: 182),
       ];
 
       expect(classifyTrack(pts, toy), hasLength(3));
     });
 
     test('cửa sổ có dưới 6 điểm bị bỏ', () {
-      expect(classifyTrack(track(speed: 1.4, count: 12, stepSec: 20), toy), isEmpty);
+      expect(
+        classifyTrack(track(speed: 1.4, count: 12, stepSec: 20), toy),
+        isEmpty,
+      );
     });
 
     test('không có điểm nào: danh sách rỗng', () {
@@ -146,9 +164,51 @@ void main() {
     });
 
     test('điểm đưa vào lộn xộn thứ tự: vẫn cho kết quả đúng', () {
-      final List<TrackPoint> pts = track(speed: 1.4, count: 36).reversed.toList();
+      final List<TrackPoint> pts = track(
+        speed: 1.4,
+        count: 36,
+      ).reversed.toList();
 
       expect(classifyTrack(pts, toy), hasLength(3));
+    });
+  });
+  group('ModeClassifier gộp xe buýt vào xe cơ giới', () {
+    // Một nút lá duy nhất: walk 0,25, bike 0, bus 0,45, motor 0,30.
+    const DecisionTree leaf = DecisionTree(
+      feature: <int>[-1],
+      threshold: <double>[-2.0],
+      left: <int>[-1],
+      right: <int>[-1],
+      klass: <int>[2],
+      proba: <double>[0.25, 0.0, 0.45, 0.30],
+    );
+    const List<String> names = <String>['walk', 'bike', 'bus', 'motor'];
+    final List<double> x = List<double>.filled(10, 0);
+
+    test('không gộp: chọn xe buýt vì 45% lớn hơn 30%', () {
+      expect(const ModeClassifier(leaf, names).predict(x), 'bus');
+    });
+
+    test(
+      'gộp: cộng xác suất xe buýt vào xe cơ giới (75%) nên chọn xe cơ giới',
+      () {
+        const ModeClassifier merged = ModeClassifier(
+          leaf,
+          names,
+          mergeInto: <String, String>{'bus': 'motor'},
+        );
+
+        expect(merged.classes, <String>['walk', 'bike', 'motor']);
+        final List<double> p = merged.predictProba(x);
+        expect(p[0], closeTo(0.25, 1e-9));
+        expect(p[1], closeTo(0, 1e-9));
+        expect(p[2], closeTo(0.75, 1e-9));
+        expect(merged.predict(x), 'motor');
+      },
+    );
+
+    test('cây đi kèm app chỉ còn ba nhóm đầu ra', () {
+      expect(ModeClassifier.bundled.classes, <String>['walk', 'bike', 'motor']);
     });
   });
 }

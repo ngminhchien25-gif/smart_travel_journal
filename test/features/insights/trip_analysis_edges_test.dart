@@ -1,12 +1,16 @@
 import 'package:flutter_test/flutter_test.dart';
-
+import 'package:latlong2/latlong.dart';
 import 'package:smart_travel_journal/features/insights/domain/trip_analysis.dart';
 import 'package:smart_travel_journal/features/journey/domain/entities/track_point.dart';
 
 import '../../helpers/trip_test_data.dart';
 
 void main() {
-  final List<TrackPoint> walk = line(speed: 1.4, count: 38, stepSec: 8); // 0..296 s
+  final List<TrackPoint> walk = line(
+    speed: 1.4,
+    count: 38,
+    stepSec: 8,
+  ); // 0..296 s
 
   List<Type> types(List<TripSegment> s) =>
       s.map((TripSegment e) => e.runtimeType).toList();
@@ -49,5 +53,39 @@ void main() {
 
   test('không truyền thời điểm bắt đầu và kết thúc: kết quả như cũ', () {
     expect(types(analyzeTrip(walk, toyClassifier)), <Type>[TripLeg]);
+  });
+  group('gộp điểm dừng liền kề', () {
+    test('một điểm GPS lẻ giữa lúc đứng yên không cắt đôi điểm dừng', () {
+      final TrackPoint jitter = TrackPoint(
+        position: LatLng(walk.last.position.latitude + 12 / mPerDeg, 106.7),
+        accuracyM: 5,
+        timestamp: walk.last.timestamp.add(const Duration(seconds: 600)),
+      );
+
+      final List<TripSegment> segs = analyzeTrip(
+        <TrackPoint>[...walk, jitter],
+        toyClassifier,
+        endedAt: jitter.timestamp.add(const Duration(seconds: 700)),
+      );
+
+      expect(types(segs), <Type>[TripLeg, TripStay]);
+      expect((segs.last as TripStay).duration, const Duration(seconds: 1300));
+    });
+
+    test('hai điểm dừng cách xa nhau thì không gộp', () {
+      TrackPoint at(double meters, int sec) => TrackPoint(
+        position: LatLng(10.0 + meters / mPerDeg, 106.7),
+        accuracyM: 5,
+        timestamp: baseTime.add(Duration(seconds: sec)),
+      );
+
+      final List<TripSegment> segs = analyzeTrip(<TrackPoint>[
+        at(0, 0),
+        at(190, 600),
+        at(380, 1200),
+      ], toyClassifier);
+
+      expect(types(segs), <Type>[TripStay, TripStay]);
+    });
   });
 }

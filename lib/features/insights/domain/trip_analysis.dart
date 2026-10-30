@@ -31,8 +31,7 @@ class TripLeg extends TripSegment {
   final List<LatLng> path;
 
   @override
-  List<Object?> get props =>
-      <Object?>[startMs, endMs, mode, distanceM, path];
+  List<Object?> get props => <Object?>[startMs, endMs, mode, distanceM, path];
 }
 
 class TripStay extends TripSegment {
@@ -71,6 +70,7 @@ class TripAnalysisConfig {
     this.windowSec = 60,
     this.stayProbability = 0.95,
     this.minRunDistM = 50,
+    this.stayMergeDistM = 100,
   });
 
   final double stayMinSec;
@@ -83,6 +83,7 @@ class TripAnalysisConfig {
   final double stayProbability;
 
   final double minRunDistM;
+  final double stayMergeDistM;
 }
 
 class _Span {
@@ -119,7 +120,9 @@ List<TripSegment> analyzeTrip(
     final int first = pts.first.timestamp.millisecondsSinceEpoch;
     final int begin = startedAt.millisecondsSinceEpoch;
     if (first - begin >= minStayMs) {
-      out.add(TripStay(startMs: begin, endMs: first, position: pts.first.position));
+      out.add(
+        TripStay(startMs: begin, endMs: first, position: pts.first.position),
+      );
     }
   }
 
@@ -135,21 +138,25 @@ List<TripSegment> analyzeTrip(
     final int startMs = a.timestamp.millisecondsSinceEpoch;
     final int endMs = b.timestamp.millisecondsSinceEpoch;
     if (haversineM(a.position, b.position) <= config.stayMaxDistM) {
-      out.add(TripStay(
-        startMs: startMs,
-        endMs: endMs,
-        position: LatLng(
-          (a.position.latitude + b.position.latitude) / 2,
-          (a.position.longitude + b.position.longitude) / 2,
+      out.add(
+        TripStay(
+          startMs: startMs,
+          endMs: endMs,
+          position: LatLng(
+            (a.position.latitude + b.position.latitude) / 2,
+            (a.position.longitude + b.position.longitude) / 2,
+          ),
         ),
-      ));
+      );
     } else {
-      out.add(TripGap(
-        startMs: startMs,
-        endMs: endMs,
-        from: a.position,
-        to: b.position,
-      ));
+      out.add(
+        TripGap(
+          startMs: startMs,
+          endMs: endMs,
+          from: a.position,
+          to: b.position,
+        ),
+      );
     }
     runStart = i + 1;
   }
@@ -159,7 +166,34 @@ List<TripSegment> analyzeTrip(
     final int last = pts.last.timestamp.millisecondsSinceEpoch;
     final int finish = endedAt.millisecondsSinceEpoch;
     if (finish - last >= minStayMs) {
-      out.add(TripStay(startMs: last, endMs: finish, position: pts.last.position));
+      out.add(
+        TripStay(startMs: last, endMs: finish, position: pts.last.position),
+      );
+    }
+  }
+  return _mergeAdjacentStays(out, config.stayMergeDistM);
+}
+
+/// Gộp hai điểm dừng đứng liền nhau (không có chặng nào xen giữa) và ở gần nhau. Xảy ra khi GPS
+/// ghi một điểm lẻ giữa lúc đứng yên, hoặc khi điểm cuối của chuyến nằm ngay tại chỗ dừng cuối:
+/// một lần dừng thật bị cắt thành hai.
+List<TripSegment> _mergeAdjacentStays(List<TripSegment> segs, double maxDistM) {
+  final List<TripSegment> out = <TripSegment>[];
+  for (final TripSegment s in segs) {
+    final TripSegment? prev = out.isEmpty ? null : out.last;
+    if (s is TripStay &&
+        prev is TripStay &&
+        haversineM(prev.position, s.position) <= maxDistM) {
+      final LatLng pos = prev.duration >= s.duration
+          ? prev.position
+          : s.position;
+      out[out.length - 1] = TripStay(
+        startMs: prev.startMs,
+        endMs: s.endMs,
+        position: pos,
+      );
+    } else {
+      out.add(s);
     }
   }
   return out;
@@ -184,13 +218,15 @@ void _addRun(
   if (windows.isEmpty) {
     final double lengthM = _pathLengthM(run);
     if (lengthM >= c.minRunDistM) {
-      out.add(TripLeg(
-        startMs: startMs,
-        endMs: endMs,
-        mode: 'unknown',
-        distanceM: lengthM,
-        path: <LatLng>[for (final TrackPoint p in run) p.position],
-      ));
+      out.add(
+        TripLeg(
+          startMs: startMs,
+          endMs: endMs,
+          mode: 'unknown',
+          distanceM: lengthM,
+          path: <LatLng>[for (final TrackPoint p in run) p.position],
+        ),
+      );
     }
     return;
   }
@@ -227,20 +263,24 @@ void _addRun(
 
   final int n = spans.length;
   for (int i = 0; i < n; i++) {
-    final int from =
-        i == 0 ? startMs : (spans[i - 1].endMs + spans[i].startMs) ~/ 2;
-    final int to =
-        i == n - 1 ? endMs : (spans[i].endMs + spans[i + 1].startMs) ~/ 2;
+    final int from = i == 0
+        ? startMs
+        : (spans[i - 1].endMs + spans[i].startMs) ~/ 2;
+    final int to = i == n - 1
+        ? endMs
+        : (spans[i].endMs + spans[i + 1].startMs) ~/ 2;
     final List<TrackPoint> part = run.where((TrackPoint p) {
       final int t = p.timestamp.millisecondsSinceEpoch;
       return t >= from && t <= to;
     }).toList();
-    out.add(TripLeg(
-      startMs: from,
-      endMs: to,
-      mode: spans[i].mode,
-      distanceM: _pathLengthM(part),
-      path: <LatLng>[for (final TrackPoint p in part) p.position],
-    ));
+    out.add(
+      TripLeg(
+        startMs: from,
+        endMs: to,
+        mode: spans[i].mode,
+        distanceM: _pathLengthM(part),
+        path: <LatLng>[for (final TrackPoint p in part) p.position],
+      ),
+    );
   }
 }

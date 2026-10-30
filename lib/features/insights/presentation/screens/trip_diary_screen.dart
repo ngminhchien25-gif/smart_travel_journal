@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
-
+import '../../domain/trip_narrative.dart';
 import '../../../../core/di/injection_container.dart';
 import '../../../../core/map/app_tile_layer.dart';
 import '../../../journey/domain/entities/journey.dart';
@@ -199,8 +199,10 @@ class _TripDiaryScreenState extends State<TripDiaryScreen> {
 
   Widget _buildList(BuildContext context, TripDiaryState s) {
     return ListView.builder(
-      itemCount: s.segments.length,
-      itemBuilder: (BuildContext context, int i) {
+      itemCount: s.segments.length + 1,
+      itemBuilder: (BuildContext context, int index) {
+        if (index == 0) return _NarrativeCard(state: s);
+        final int i = index - 1;
         final TripSegment seg = s.segments[i];
         final String span = '${formatTime(_t(seg.startMs))}–${formatTime(_t(seg.endMs))}';
         switch (seg) {
@@ -295,6 +297,83 @@ class _StayDot extends StatelessWidget {
         border: Border.all(color: Colors.white, width: 2),
       ),
       child: const Icon(Icons.pause, size: 14, color: Colors.white),
+    );
+  }
+}
+class _NarrativeCard extends StatelessWidget {
+  const _NarrativeCard({required this.state});
+
+  final TripDiaryState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final TripDiaryCubit cubit = context.read<TripDiaryCubit>();
+    final TextTheme text = Theme.of(context).textTheme;
+    final TripNarrative? n = state.narrative;
+
+    Widget body;
+    switch (state.narrativeStatus) {
+      case NarrativeStatus.idle:
+        body = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            FilledButton.tonalIcon(
+              key: const ValueKey<String>('narrate_button'),
+              onPressed: () => cubit.narrate(),
+              icon: const Icon(Icons.auto_awesome),
+              label: const Text('Viết tóm tắt chuyến đi'),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Gửi giờ, thời lượng, phương tiện và tên điểm dừng tới máy chủ AI. '
+              'Không gửi tọa độ.',
+              style: text.bodySmall,
+            ),
+          ],
+        );
+      case NarrativeStatus.loading:
+        body = const Row(
+          children: <Widget>[
+            SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+            SizedBox(width: 12),
+            Text('Đang viết tóm tắt...'),
+          ],
+        );
+      case NarrativeStatus.ready:
+        body = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            if (n != null) ...<Widget>[
+              Text(n.title, key: const ValueKey<String>('narrative_title'), style: text.titleMedium),
+              const SizedBox(height: 4),
+              Text(n.summary, key: const ValueKey<String>('narrative_summary')),
+            ],
+            const SizedBox(height: 4),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    state.narrativeNote ??
+                        (n?.source == NarrativeSource.ai
+                            ? 'Viết bởi AI'
+                            : 'Tóm tắt tự động, không dùng AI'),
+                    style: text.bodySmall,
+                  ),
+                ),
+                IconButton(
+                  key: const ValueKey<String>('narrate_refresh'),
+                  tooltip: 'Viết lại',
+                  icon: const Icon(Icons.refresh),
+                  onPressed: () => cubit.narrate(force: true),
+                ),
+              ],
+            ),
+          ],
+        );
+    }
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      child: Padding(padding: const EdgeInsets.all(12), child: body),
     );
   }
 }

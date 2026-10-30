@@ -9,12 +9,11 @@ const List<String> kEvalClasses = <String>['walk', 'bike', 'bus', 'motor'];
 const String kUnknownMode = 'unknown';
 
 String? truthClass(String label) => switch (label) {
-      'walk' => 'walk',
-      'bike' => 'bike',
-      'bus' => 'bus',
-      'motorbike' || 'car' => 'motor',
-      _ => null,
-    };
+  'walk' => 'walk',
+  'bike' => 'bike',
+  'bus' || 'motorbike' || 'car' => 'motor',
+  _ => null,
+};
 
 class LabeledSpan extends Equatable {
   const LabeledSpan(this.startMs, this.endMs, this.label);
@@ -31,8 +30,10 @@ class LabeledSpan extends Equatable {
 
 List<LabeledSpan> labelSpans(List<ModeLabelEvent> labels, int endMs) {
   final List<ModeLabelEvent> sorted = List<ModeLabelEvent>.of(labels)
-    ..sort((ModeLabelEvent a, ModeLabelEvent b) =>
-        a.timestampMs.compareTo(b.timestampMs));
+    ..sort(
+      (ModeLabelEvent a, ModeLabelEvent b) =>
+          a.timestampMs.compareTo(b.timestampMs),
+    );
   return <LabeledSpan>[
     for (int i = 0; i < sorted.length; i++)
       LabeledSpan(
@@ -61,8 +62,10 @@ Map<String, Map<String, double>> _mergeConfusion(
       e.key: Map<String, double>.of(e.value),
   };
   for (final MapEntry<String, Map<String, double>> e in b.entries) {
-    final Map<String, double> row =
-        out.putIfAbsent(e.key, () => <String, double>{});
+    final Map<String, double> row = out.putIfAbsent(
+      e.key,
+      () => <String, double>{},
+    );
     for (final MapEntry<String, double> c in e.value.entries) {
       row[c.key] = (row[c.key] ?? 0) + c.value;
     }
@@ -98,18 +101,19 @@ class TripEvaluation extends Equatable {
   final double coveredSeconds;
 
   TripEvaluation operator +(TripEvaluation o) => TripEvaluation(
-        truthStays: truthStays + o.truthStays,
-        detectedStays: detectedStays + o.detectedStays,
-        matchedStays: matchedStays + o.matchedStays,
-        missedTooShort: missedTooShort + o.missedTooShort,
-        missedGpsLoss: missedGpsLoss + o.missedGpsLoss,
-        missedOther: missedOther + o.missedOther,
-        confusionSeconds: _mergeConfusion(confusionSeconds, o.confusionSeconds),
-        truthMovingSeconds: truthMovingSeconds + o.truthMovingSeconds,
-        coveredSeconds: coveredSeconds + o.coveredSeconds,
-      );
+    truthStays: truthStays + o.truthStays,
+    detectedStays: detectedStays + o.detectedStays,
+    matchedStays: matchedStays + o.matchedStays,
+    missedTooShort: missedTooShort + o.missedTooShort,
+    missedGpsLoss: missedGpsLoss + o.missedGpsLoss,
+    missedOther: missedOther + o.missedOther,
+    confusionSeconds: _mergeConfusion(confusionSeconds, o.confusionSeconds),
+    truthMovingSeconds: truthMovingSeconds + o.truthMovingSeconds,
+    coveredSeconds: coveredSeconds + o.coveredSeconds,
+  );
 
-  double get stayPrecision => detectedStays == 0 ? 0 : matchedStays / detectedStays;
+  double get stayPrecision =>
+      detectedStays == 0 ? 0 : matchedStays / detectedStays;
 
   double get stayRecall => truthStays == 0 ? 0 : matchedStays / truthStays;
 
@@ -152,53 +156,71 @@ class TripEvaluation extends Equatable {
   }
 
   Map<String, Object?> toJson() => <String, Object?>{
-        'stays': <String, Object?>{
-          'truth': truthStays,
-          'detected': detectedStays,
-          'matched': matchedStays,
-          'precision': stayPrecision,
-          'recall': stayRecall,
-          'recall_detectable': stayRecallDetectable,
-          'missed_too_short': missedTooShort,
-          'missed_gps_loss': missedGpsLoss,
-          'missed_other': missedOther,
-        },
-        'modes': <String, Object?>{
-          'accuracy': modeAccuracy,
-          'classified_seconds': classifiedSeconds,
-          'truth_moving_seconds': truthMovingSeconds,
-          'gps_coverage': coverage,
-          'recall': <String, Object?>{
-            for (final String c in kEvalClasses) c: modeRecall(c),
-          },
-          'confusion_seconds': confusionSeconds,
-        },
-      };
+    'stays': <String, Object?>{
+      'truth': truthStays,
+      'detected': detectedStays,
+      'matched': matchedStays,
+      'precision': stayPrecision,
+      'recall': stayRecall,
+      'recall_detectable': stayRecallDetectable,
+      'missed_too_short': missedTooShort,
+      'missed_gps_loss': missedGpsLoss,
+      'missed_other': missedOther,
+    },
+    'modes': <String, Object?>{
+      'accuracy': modeAccuracy,
+      'classified_seconds': classifiedSeconds,
+      'truth_moving_seconds': truthMovingSeconds,
+      'gps_coverage': coverage,
+      'recall': <String, Object?>{
+        for (final String c in kEvalClasses) c: modeRecall(c),
+      },
+      'confusion_seconds': confusionSeconds,
+    },
+  };
 
   String report() {
     final StringBuffer b = StringBuffer()
-      ..writeln('Điểm dừng: $truthStays thật, $detectedStays phát hiện, $matchedStays khớp')
-      ..writeln('  precision ${_f(stayPrecision)}, recall ${_f(stayRecall)}, '
-          'recall trên điểm dừng đủ dài ${_f(stayRecallDetectable)}')
-      ..writeln('  bỏ sót: $missedTooShort quá ngắn, $missedGpsLoss do mất GPS, '
-          '$missedOther lý do khác')
-      ..writeln('Phương tiện: độ phủ GPS ${_f(coverage * 100, 0)}% thời gian di chuyển thật; '
-          'độ chính xác ${_f(modeAccuracy)} trên ${_f(classifiedSeconds / 60, 1)} phút được phân loại');
+      ..writeln(
+        'Điểm dừng: $truthStays thật, $detectedStays phát hiện, $matchedStays khớp',
+      )
+      ..writeln(
+        '  precision ${_f(stayPrecision)}, recall ${_f(stayRecall)}, '
+        'recall trên điểm dừng đủ dài ${_f(stayRecallDetectable)}',
+      )
+      ..writeln(
+        '  bỏ sót: $missedTooShort quá ngắn, $missedGpsLoss do mất GPS, '
+        '$missedOther lý do khác',
+      )
+      ..writeln(
+        'Phương tiện: độ phủ GPS ${_f(coverage * 100, 0)}% thời gian di chuyển thật; '
+        'độ chính xác ${_f(modeAccuracy)} trên ${_f(classifiedSeconds / 60, 1)} phút được phân loại',
+      );
     for (final String c in kEvalClasses) {
       final double? r = modeRecall(c);
       if (r != null) b.writeln('  $c: recall ${_f(r)}');
     }
-    for (final MapEntry<String, Map<String, double>> row in confusionSeconds.entries) {
-      b.writeln('  thật=${row.key}: ${row.value.entries.map((MapEntry<String, double> e) => '${e.key} ${_f(e.value, 0)}s').join(', ')}');
+    for (final MapEntry<String, Map<String, double>> row
+        in confusionSeconds.entries) {
+      b.writeln(
+        '  thật=${row.key}: ${row.value.entries.map((MapEntry<String, double> e) => '${e.key} ${_f(e.value, 0)}s').join(', ')}',
+      );
     }
     return b.toString();
   }
 
   @override
   List<Object?> get props => <Object?>[
-        truthStays, detectedStays, matchedStays, missedTooShort, missedGpsLoss,
-        missedOther, confusionSeconds, truthMovingSeconds, coveredSeconds,
-      ];
+    truthStays,
+    detectedStays,
+    matchedStays,
+    missedTooShort,
+    missedGpsLoss,
+    missedOther,
+    confusionSeconds,
+    truthMovingSeconds,
+    coveredSeconds,
+  ];
 }
 
 TripEvaluation evaluateTrip({
@@ -222,8 +244,12 @@ TripEvaluation evaluateTrip({
     double bestIou = 0;
     for (int i = 0; i < truthStays.length; i++) {
       if (used.contains(i)) continue;
-      final double iou =
-          _iou(d.startMs, d.endMs, truthStays[i].startMs, truthStays[i].endMs);
+      final double iou = _iou(
+        d.startMs,
+        d.endMs,
+        truthStays[i].startMs,
+        truthStays[i].endMs,
+      );
       if (iou > bestIou) {
         bestIou = iou;
         best = i;
@@ -275,8 +301,10 @@ TripEvaluation evaluateTrip({
       final int ov = _overlap(leg.startMs, leg.endMs, m.startMs, m.endMs);
       if (ov <= 0) continue;
       final String t = truthClass(m.label)!;
-      final Map<String, double> row =
-          confusion.putIfAbsent(t, () => <String, double>{});
+      final Map<String, double> row = confusion.putIfAbsent(
+        t,
+        () => <String, double>{},
+      );
       row[leg.mode] = (row[leg.mode] ?? 0) + ov / 1000;
       coveredSec += ov / 1000;
     }

@@ -14,7 +14,10 @@ import 'domain/repositories/ai_suggestion_cache.dart';
 import 'domain/repositories/place_repository.dart';
 import 'domain/usecases/get_ai_suggestions.dart';
 import 'presentation/cubit/ai_places_cubit.dart';
-const String _overpassFallbackRaw = String.fromEnvironment('OVERPASS_FALLBACK_URLS');
+
+const String _overpassFallbackRaw = String.fromEnvironment(
+  'OVERPASS_FALLBACK_URLS',
+);
 
 List<String> _parseUrls(String raw) => raw
     .split(',')
@@ -27,22 +30,26 @@ Future<void> initPlaces(GetIt sl) async {
 
   sl
     ..registerLazySingleton<Dio>(
-      () => Dio(BaseOptions(
-        baseUrl: 'https://overpass-api.de/api/interpreter',
-        connectTimeout: const Duration(seconds: 10),
-        receiveTimeout: const Duration(seconds: 30),
-        headers: <String, String>{
-          'User-Agent': 'Diago/1.0 (vn.edu.hcmunre.smart_travel_journal)',
-        },
-      )),
+      () => Dio(
+        BaseOptions(
+          baseUrl: 'https://overpass-api.de/api/interpreter',
+          connectTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(seconds: 30),
+          headers: <String, String>{
+            'User-Agent': 'Diago/1.0 (vn.edu.hcmunre.smart_travel_journal)',
+          },
+        ),
+      ),
       instanceName: 'overpass',
     )
     ..registerLazySingleton<Dio>(
-      () => Dio(BaseOptions(
-        connectTimeout: const Duration(seconds: 10),
-        sendTimeout: const Duration(seconds: 10),
-        receiveTimeout: const Duration(seconds: 45),
-      )),
+      () => Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 10),
+          sendTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(seconds: 45),
+        ),
+      ),
       instanceName: 'ai',
     )
     ..registerLazySingleton<PlaceRemoteDataSource>(
@@ -64,7 +71,7 @@ Future<void> initPlaces(GetIt sl) async {
       () => PlaceRepositoryImpl(sl(), sl()),
     )
     ..registerLazySingleton<AiRecommender>(
-      () => AiRecommenderImpl(sl<Dio>(instanceName: 'ai'), aiConfig),
+      () => AiRecommenderImpl(sl<Dio>(), aiConfig),
     )
     ..registerLazySingleton<AiSuggestionCache>(
       () => AiSuggestionCacheImpl(boxes.ai),

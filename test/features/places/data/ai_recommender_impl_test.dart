@@ -31,7 +31,10 @@ final AiContext ctx = AiContext(
   ],
 );
 
-const AiConfig config = AiConfig(baseUrl: 'http://127.0.0.1:8000', appKey: 'khoa');
+const AiConfig config = AiConfig(
+  baseUrl: 'http://127.0.0.1:8000',
+  appKey: 'khoa',
+);
 
 Failure left(Either<Failure, List<AiPick>> r) =>
     r.fold<Failure>((Failure f) => f, (_) => fail('Mong đợi Left'));
@@ -39,40 +42,56 @@ Failure left(Either<Failure, List<AiPick>> r) =>
 Future<Either<Failure, List<AiPick>>> callWith(
   FakeHttpAdapter adapter, {
   AiConfig cfg = config,
-}) =>
-    AiRecommenderImpl(dioWith(adapter), cfg).recommend(ctx);
+}) => AiRecommenderImpl(dioWith(adapter), cfg).recommend(ctx);
 
 void main() {
   test('thành công: đọc lựa chọn, gửi đúng địa chỉ và khóa ứng dụng', () async {
-    final FakeHttpAdapter adapter = FakeHttpAdapter((_) => jsonBody(<String, dynamic>{
-          'items': <Object>[
-            <String, dynamic>{'place_id': 'node/1', 'score': 0.9, 'reason': 'Gần bạn'},
-          ],
-        }));
+    final FakeHttpAdapter adapter = FakeHttpAdapter(
+      (_) => jsonBody(<String, dynamic>{
+        'items': <Object>[
+          <String, dynamic>{
+            'place_id': 'node/1',
+            'score': 0.9,
+            'reason': 'Gần bạn',
+          },
+        ],
+      }),
+    );
 
     final Either<Failure, List<AiPick>> r = await callWith(adapter);
 
     expect(r.getOrElse((_) => <AiPick>[]).single.placeId, 'node/1');
-    expect(adapter.lastRequest!.uri.toString(), 'http://127.0.0.1:8000/ai/recommend');
+    expect(
+      adapter.lastRequest!.uri.toString(),
+      'http://127.0.0.1:8000/ai/recommend',
+    );
     expect(adapter.lastRequest!.method, 'POST');
     expect(adapter.lastRequest!.headers['X-App-Key'], 'khoa');
   });
-    test('đọc best_for và tip nếu có, bỏ nếu rỗng hoặc sai kiểu', () async {
-    final FakeHttpAdapter adapter = FakeHttpAdapter((_) => jsonBody(<String, dynamic>{
-          'items': <Object>[
-            <String, dynamic>{
-              'place_id': 'node/1', 'score': 0.9, 'reason': 'a',
-              'best_for': '  nhóm bạn ', 'tip': 'đi sớm',
-            },
-            <String, dynamic>{
-              'place_id': 'node/2', 'score': 0.8, 'reason': 'b',
-              'best_for': '', 'tip': 5,
-            },
-          ],
-        }));
+  test('đọc best_for và tip nếu có, bỏ nếu rỗng hoặc sai kiểu', () async {
+    final FakeHttpAdapter adapter = FakeHttpAdapter(
+      (_) => jsonBody(<String, dynamic>{
+        'items': <Object>[
+          <String, dynamic>{
+            'place_id': 'node/1',
+            'score': 0.9,
+            'reason': 'a',
+            'best_for': '  nhóm bạn ',
+            'tip': 'đi sớm',
+          },
+          <String, dynamic>{
+            'place_id': 'node/2',
+            'score': 0.8,
+            'reason': 'b',
+            'best_for': '',
+            'tip': 5,
+          },
+        ],
+      }),
+    );
 
-    final List<AiPick> picks =
-        (await callWith(adapter)).getOrElse((_) => <AiPick>[]);
+    final List<AiPick> picks = (await callWith(adapter))
+        .getOrElse((_) => <AiPick>[]);
 
     expect(picks[0].bestFor, 'nhóm bạn');
     expect(picks[0].tip, 'đi sớm');
@@ -80,8 +99,9 @@ void main() {
     expect(picks[1].tip, isNull);
   });
   test('bỏ dấu gạch chéo thừa ở cuối địa chỉ', () async {
-    final FakeHttpAdapter adapter =
-        FakeHttpAdapter((_) => jsonBody(<String, dynamic>{'items': <Object>[]}));
+    final FakeHttpAdapter adapter = FakeHttpAdapter(
+      (_) => jsonBody(<String, dynamic>{'items': <Object>[]}),
+    );
 
     await callWith(
       adapter,
@@ -93,10 +113,13 @@ void main() {
 
   group('phân biệt các loại lỗi', () {
     FakeHttpAdapter failing(DioExceptionType type) => FakeHttpAdapter(
-        (RequestOptions o) => throw DioException(requestOptions: o, type: type));
+      (RequestOptions o) => throw DioException(requestOptions: o, type: type),
+    );
 
     test('hết thời gian chờ phản hồi: nói rõ là AI trả lời quá lâu', () async {
-      final Failure f = left(await callWith(failing(DioExceptionType.receiveTimeout)));
+      final Failure f = left(
+        await callWith(failing(DioExceptionType.receiveTimeout)),
+      );
       expect(f, isA<NetworkFailure>());
       expect(f.message, contains('phản hồi quá lâu'));
     });
@@ -109,52 +132,71 @@ void main() {
       ]) {
         final Failure f = left(await callWith(failing(t)));
         expect(f, isA<NetworkFailure>(), reason: '$t');
-        expect(f.message, contains('Không kết nối được máy chủ AI'), reason: '$t');
+        expect(
+          f.message,
+          contains('Không kết nối được máy chủ AI'),
+          reason: '$t',
+        );
         expect(f.message, isNot(contains('phản hồi quá lâu')), reason: '$t');
       }
     });
 
     test('401: khóa ứng dụng không hợp lệ', () async {
-      final Failure f = left(await callWith(
-        FakeHttpAdapter((_) => jsonBody(<String, dynamic>{}, status: 401)),
-      ));
+      final Failure f = left(
+        await callWith(
+          FakeHttpAdapter((_) => jsonBody(<String, dynamic>{}, status: 401)),
+        ),
+      );
       expect(f, isA<ServerFailure>());
-      expect(f.message, 'Khóa ứng dụng AI không hợp lệ');
+      expect(f.message, 'Cần đăng nhập để dùng AI');
     });
 
     test('502/503/504: dịch vụ AI tạm thời không khả dụng', () async {
       for (final int code in <int>[502, 503, 504]) {
-        final Failure f = left(await callWith(
-          FakeHttpAdapter((_) => jsonBody(<String, dynamic>{}, status: code)),
-        ));
-        expect(f.message, 'Dịch vụ AI tạm thời không khả dụng', reason: '$code');
+        final Failure f = left(
+          await callWith(
+            FakeHttpAdapter((_) => jsonBody(<String, dynamic>{}, status: code)),
+          ),
+        );
+        expect(
+          f.message,
+          'Dịch vụ AI tạm thời không khả dụng',
+          reason: '$code',
+        );
       }
     });
 
     test('mã lỗi khác: nêu mã trong thông báo', () async {
-      final Failure f = left(await callWith(
-        FakeHttpAdapter((_) => jsonBody(<String, dynamic>{}, status: 418)),
-      ));
+      final Failure f = left(
+        await callWith(
+          FakeHttpAdapter((_) => jsonBody(<String, dynamic>{}, status: 418)),
+        ),
+      );
       expect(f.message, contains('418'));
     });
 
     test('200 nhưng sai cấu trúc: phản hồi AI không hợp lệ', () async {
-      final Failure f = left(await callWith(
-        FakeHttpAdapter((_) => jsonBody(<String, dynamic>{'khac': 1})),
-      ));
+      final Failure f = left(
+        await callWith(
+          FakeHttpAdapter((_) => jsonBody(<String, dynamic>{'khac': 1})),
+        ),
+      );
       expect(f, isA<ServerFailure>());
       expect(f.message, 'Phản hồi AI không hợp lệ');
     });
   });
 
   test('chưa cấu hình: trả ValidationFailure và không gọi mạng', () async {
-    final FakeHttpAdapter adapter =
-        FakeHttpAdapter((_) => jsonBody(<String, dynamic>{'items': <Object>[]}));
+    final FakeHttpAdapter adapter = FakeHttpAdapter(
+      (_) => jsonBody(<String, dynamic>{'items': <Object>[]}),
+    );
 
-    final Failure f = left(await callWith(
-      adapter,
-      cfg: const AiConfig(baseUrl: '', appKey: ''),
-    ));
+    final Failure f = left(
+      await callWith(
+        adapter,
+        cfg: const AiConfig(baseUrl: '', appKey: ''),
+      ),
+    );
 
     expect(f, isA<ValidationFailure>());
     expect(adapter.calls, 0);

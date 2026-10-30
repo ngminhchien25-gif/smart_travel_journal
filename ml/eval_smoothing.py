@@ -13,7 +13,7 @@ from sklearn.tree import DecisionTreeClassifier
 from features import FEATURES
 
 CLASSES = ["walk", "bike", "bus", "motor"]
-MAX_GAP_SEC = 150.0  
+MAX_GAP_SEC = 150.0   # hai cửa sổ cách nhau quá mức này thì không còn liền mạch
 
 
 def sequences(df):
@@ -30,13 +30,13 @@ def sequences(df):
     return seqs
 
 
-def majority(pred, seqs, k):
+def majority(pred, seqs, k, n=4):
     out = pred.copy()
     for s in seqs:
         p = pred[s]
         for i in range(len(s)):
             w = p[max(0, i - k): i + k + 1]
-            out[s[i]] = np.bincount(w, minlength=4).argmax()
+            out[s[i]] = np.bincount(w, minlength=n).argmax()
     return out
 
 
@@ -63,16 +63,19 @@ def viterbi(logp, seqs, stay):
     return out
 
 
-def report(name, y, pred):
+def report(name, y, pred, classes):
+    labels = list(range(len(classes)))
     return {"name": name, "accuracy": float(accuracy_score(y, pred)),
             "macro_f1": float(f1_score(y, pred, average="macro")),
-            "f1_per_class": {c: float(v) for c, v in zip(CLASSES, f1_score(y, pred, average=None, labels=[0, 1, 2, 3]))}}
+            "f1_per_class": {c: float(v) for c, v in zip(classes, f1_score(y, pred, average=None, labels=labels))}}
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
     ap.add_argument("--depth", type=int, default=5)
+    ap.add_argument("--merge-bus", action="store_true",
+                    help="gộp xe buýt vào xe cơ giới (3 nhóm: walk, bike, motor): cộng xác suất hai nhóm này")
     ap.add_argument("--out", default="out/smoothing.json")
     args = ap.parse_args()
 
@@ -88,26 +91,38 @@ def main():
                                    class_weight="balanced", random_state=0)
     proba = cross_val_predict(model, X, y, groups=groups, cv=GroupKFold(5), method="predict_proba")
     raw = proba.argmax(axis=1)
-    prior = np.bincount(y, minlength=4) / len(y)
+    classes = list(CLASSES)
+    if args.merge_bus:
+        # Gộp xe buýt (chỉ số 2) vào xe cơ giới (chỉ số 3): xác suất cộng lại, nhãn thật gộp theo.
+        proba = np.column_stack([proba[:, 0], proba[:, 1], proba[:, 2] + proba[:, 3]])
+        y = np.minimum(y, 2)
+        raw = proba.argmax(axis=1)
+        classes = ["walk", "bike", "motor"]
+        print("Chế độ gộp: 3 nhóm (xe buýt gộp vào xe cơ giới)")
+    n = len(classes)
+    # class_weight="balanced" đã đưa xác suất của cây về phân phối đều giữa các nhóm,
+    # nên KHÔNG trừ thêm tiên nghiệm (trừ nữa là bù hai lần).
     logp = np.log(np.clip(proba, 1e-3, 1))
 
-    rows = [report("Không làm mượt", y, raw)]
+    rows = [report("Không làm mượt", y, raw, classes)]
     for k in (1, 2, 3, 5):
-        rows.append(report(f"Bỏ phiếu đa số ±{k} cửa sổ", y, majority(raw, seqs, k)))
+        rows.append(report(f"Bỏ phiếu đa số ±{k} cửa sổ", y, majority(raw, seqs, k, n), classes))
     for stay in (0.9, 0.95, 0.98):
-        rows.append(report(f"HMM Viterbi (xác suất giữ nguyên {stay})", y, viterbi(logp, seqs, stay)))
+        rows.append(report(f"HMM Viterbi (xác suất giữ nguyên {stay})", y, viterbi(logp, seqs, stay), classes))
 
-    print("\n| Phương pháp | Accuracy | Macro-F1 | walk | bike | bus | motor |\n|---|---|---|---|---|---|---|")
+    print("\n| Phương pháp | Accuracy | Macro-F1 | " + " | ".join(classes) + " |\n|---|---|---|" + "---|" * n)
     for r in rows:
         f = r["f1_per_class"]
         print(f"| {r['name']} | {r['accuracy']:.3f} | {r['macro_f1']:.3f} | "
-              f"{f['walk']:.2f} | {f['bike']:.2f} | {f['bus']:.2f} | {f['motor']:.2f} |")
+              + " | ".join(f"{f[c]:.2f}" for c in classes) + " |")
     best = max(rows[1:], key=lambda r: r["macro_f1"])
-    cm = confusion_matrix(y, majority(raw, seqs, 3), labels=[0, 1, 2, 3], normalize="true")
+    cm = confusion_matrix(y, majority(raw, seqs, 3, n), labels=list(range(n)), normalize="true")
     print("\nMa trận nhầm lẫn (hàng = thực tế, cột = dự đoán) sau bỏ phiếu ±3:")
-    print(pd.DataFrame(cm.round(2), index=CLASSES, columns=CLASSES).to_string())
-    with open(args.out, "w", encoding="utf-8") as f:
-        json.dump({"n_sequences": len(seqs), "results": rows, "best": best["name"]}, f, ensure_ascii=False, indent=2)
+    print(pd.DataFrame(cm.round(2), index=classes, columns=classes).to_string())
+    out_path = args.out.replace(".json", "_3class.json") if args.merge_bus else args.out
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump({"n_sequences": len(seqs), "classes": classes, "results": rows, "best": best["name"]},
+                  f, ensure_ascii=False, indent=2)
 
 
 if __name__ == "__main__":
