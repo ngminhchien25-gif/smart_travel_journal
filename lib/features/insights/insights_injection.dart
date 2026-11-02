@@ -2,7 +2,9 @@ import 'package:get_it/get_it.dart';
 import 'package:hive/hive.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:dio/dio.dart';
+import 'package:smart_travel_journal/features/insights/data/hive_trip_data_eraser.dart';
 
+import 'domain/trip_data_eraser.dart';
 import '../places/data/ai_config.dart';
 import 'data/ai_trip_narrator_impl.dart';
 import 'data/hive_trip_narrative_store.dart';
@@ -82,6 +84,13 @@ Future<void> initInsights(GetIt sl) async {
     ..registerLazySingleton<TripNarrator>(
       () => AiTripNarratorImpl(sl<Dio>(), const AiConfig()),
     )
+    ..registerLazySingleton<TripDataEraser>(
+      () => HiveTripDataEraser(
+        archive: archiveBox,
+        corrections: correctionBox,
+        narratives: narrativeBox,
+      ),
+    )
     ..registerFactory(
       () => TripDiaryCubit(
         archive: sl(),
@@ -92,4 +101,11 @@ Future<void> initInsights(GetIt sl) async {
         narratives: sl(),
       ),
     );
+  try {
+    await purgeOrphanTripData(
+      getJourneys: sl(),
+      getActiveJourney: sl(),
+      eraser: sl(),
+    );
+  } on Object {}
 }

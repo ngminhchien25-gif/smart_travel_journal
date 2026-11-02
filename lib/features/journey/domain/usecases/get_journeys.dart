@@ -34,10 +34,20 @@ class GetActiveJourney implements UseCase<Journey?, NoJourneyParams> {
 }
 
 class DeleteJourney implements UseCase<Unit, String> {
-  const DeleteJourney(this._repository);
+  const DeleteJourney(this._repository, {this.onDeleted});
 
   final JourneyRepository _repository;
 
+  final Future<void> Function(String journeyId)? onDeleted;
+
   @override
-  Future<Either<Failure, Unit>> call(String id) => _repository.deleteJourney(id);
+  Future<Either<Failure, Unit>> call(String id) async {
+    final Either<Failure, Unit> result = await _repository.deleteJourney(id);
+    if (result.isRight()) {
+      try {
+        await onDeleted?.call(id);
+      } on Object {}
+    }
+    return result;
+  }
 }

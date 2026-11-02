@@ -55,6 +55,7 @@ dependencies:
   bloc_concurrency: ^0.2.5
   flutter_map_marker_cluster_2: ^1.0.4
   url_launcher: ^6.3.3
+  flutter_secure_storage: ^11.2.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

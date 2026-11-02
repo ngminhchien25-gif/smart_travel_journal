@@ -36,7 +36,8 @@ class LocationStatusBanner extends StatelessWidget {
     }
 
     if (state.status == LocationStatus.failure && failure != null) {
-      final bool needsSettings = failure is LocationServiceDisabledFailure ||
+      final bool needsSettings =
+          failure is LocationServiceDisabledFailure ||
           (failure is LocationPermissionFailure && failure.permanentlyDenied);
 
       return _BannerCard(
@@ -49,8 +50,9 @@ class LocationStatusBanner extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(child: Text(failure.message)),
             TextButton(
-              onPressed:
-                  needsSettings ? () => onOpenSettings(failure) : onRetry,
+              onPressed: needsSettings
+                  ? () => onOpenSettings(failure)
+                  : onRetry,
               child: Text(needsSettings ? 'Mở cài đặt' : 'Thử lại'),
             ),
           ],
