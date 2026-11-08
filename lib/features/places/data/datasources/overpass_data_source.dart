@@ -17,16 +17,34 @@ abstract class PlaceRemoteDataSource {
 }
 
 const Set<String> _foodAmenities = <String>{
-  'restaurant', 'fast_food', 'bar', 'pub', 'food_court', 'ice_cream',
+  'restaurant',
+  'fast_food',
+  'bar',
+  'pub',
+  'food_court',
+  'ice_cream',
 };
 const Set<String> _lodgingTourism = <String>{
-  'hotel', 'hostel', 'guest_house', 'apartment',
+  'hotel',
+  'hostel',
+  'guest_house',
+  'apartment',
 };
 const Set<String> _sightTourism = <String>{
-  'attraction', 'museum', 'gallery', 'viewpoint', 'zoo', 'theme_park',
+  'attraction',
+  'museum',
+  'gallery',
+  'viewpoint',
+  'zoo',
+  'theme_park',
 };
 const Set<String> _shops = <String>{
-  'mall', 'supermarket', 'convenience', 'department_store', 'clothes', 'books',
+  'mall',
+  'supermarket',
+  'convenience',
+  'department_store',
+  'clothes',
+  'books',
 };
 
 NoteCategory? categoryFromTags(Map<String, dynamic> tags) {
@@ -45,7 +63,8 @@ NoteCategory? categoryFromTags(Map<String, dynamic> tags) {
 const int overpassMaxElements = 150;
 
 String buildOverpassQuery({required LatLng center, required double radiusM}) {
-  final String around = 'around:${radiusM.round()},'
+  final String around =
+      'around:${radiusM.round()},'
       '${center.latitude.toStringAsFixed(5)},'
       '${center.longitude.toStringAsFixed(5)}';
   return '[out:json][timeout:20];\n'
@@ -95,14 +114,16 @@ List<PlaceModel> parseOverpass(dynamic json, int fetchedAtMs) {
     final String id = '${e['type']}/${e['id']}';
     if (!seen.add(id)) continue;
 
-    out.add(PlaceModel(
-      id: id,
-      name: name.length > 120 ? name.substring(0, 120) : name,
-      categoryId: category.id,
-      latitude: lat.toDouble(),
-      longitude: lon.toDouble(),
-      fetchedAtMs: fetchedAtMs,
-    ));
+    out.add(
+      PlaceModel(
+        id: id,
+        name: name.length > 120 ? name.substring(0, 120) : name,
+        categoryId: category.id,
+        latitude: lat.toDouble(),
+        longitude: lon.toDouble(),
+        fetchedAtMs: fetchedAtMs,
+      ),
+    );
   }
   return out;
 }
@@ -177,8 +198,9 @@ class OverpassDataSource implements PlaceRemoteDataSource {
           receiveTimeout: attemptTimeout,
         ),
       );
-      final dynamic body =
-          res.data is String ? jsonDecode(res.data as String) : res.data;
+      final dynamic body = res.data is String
+          ? jsonDecode(res.data as String)
+          : res.data;
 
       final String? runtimeError = overpassRuntimeError(body);
       if (runtimeError != null) {
@@ -193,18 +215,30 @@ class OverpassDataSource implements PlaceRemoteDataSource {
         );
       }
 
-      final List<PlaceModel> places =
-          parseOverpass(body, _clock().toUtc().millisecondsSinceEpoch);
+      final List<PlaceModel> places = parseOverpass(
+        body,
+        _clock().toUtc().millisecondsSinceEpoch,
+      );
       if (kDebugMode) {
-        debugPrint('[places] Overpass trả ${places.length} địa điểm '
-            '(bán kính ${radiusM.round()} m)');
+        debugPrint(
+          '[places] Overpass trả ${places.length} địa điểm '
+          '(bán kính ${radiusM.round()} m)',
+        );
       }
-      return (result: Right<Failure, List<PlaceModel>>(places), retryable: false);
+      return (
+        result: Right<Failure, List<PlaceModel>>(places),
+        retryable: false,
+      );
     } on DioException catch (e) {
       if (kDebugMode) {
-        debugPrint('[places] Overpass lỗi ${e.type}: ${e.message} | ${e.error}');
+        debugPrint(
+          '[places] Overpass lỗi ${e.type}: ${e.message} | ${e.error}',
+        );
       }
-      return (result: Left<Failure, List<PlaceModel>>(_map(e)), retryable: _isTransient(e));
+      return (
+        result: Left<Failure, List<PlaceModel>>(_map(e)),
+        retryable: _isTransient(e),
+      );
     } on FormatException {
       return (
         result: const Left<Failure, List<PlaceModel>>(
@@ -237,11 +271,15 @@ class OverpassDataSource implements PlaceRemoteDataSource {
       case DioExceptionType.sendTimeout:
       case DioExceptionType.receiveTimeout:
       case DioExceptionType.connectionError:
-        return const NetworkFailure('Không kết nối được máy chủ dữ liệu địa điểm');
+        return const NetworkFailure(
+          'Không kết nối được máy chủ dữ liệu địa điểm',
+        );
       case DioExceptionType.badResponse:
         final int? code = e.response?.statusCode;
-        if (code == 429 || code == 503 || code == 504) {
-          return const ServerFailure('Máy chủ dữ liệu địa điểm đang bận, thử lại sau');
+        if (code == 429 || code == 502 || code == 503 || code == 504) {
+          return const ServerFailure(
+            'Máy chủ dữ liệu địa điểm đang bận, thử lại sau',
+          );
         }
         return ServerFailure('Lỗi máy chủ dữ liệu địa điểm ($code)');
       default:

@@ -1,4 +1,3 @@
-// test/features/map/radius_places_cubit_test.dart
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +11,7 @@ import 'package:smart_travel_journal/features/places/domain/entities/place.dart'
 import 'package:smart_travel_journal/features/places/domain/repositories/place_repository.dart';
 
 const LatLng center = LatLng(10.85, 106.64);
+const LatLng elsewhere = LatLng(10.86, 106.64);
 
 PlaceDistance pd(String id) => PlaceDistance(
   place: Place(
@@ -81,7 +81,7 @@ void main() {
       repo.fresh = (_, __) => net.future;
       final RadiusPlacesCubit c = build();
 
-      final Future<void> done = c.load(center, 500);
+      final Future<void> done = c.load(center);
       await pumpEventQueue();
 
       expect(c.state.status, RadiusPlacesStatus.loading);
@@ -99,18 +99,19 @@ void main() {
     },
   );
 
-  test(
-    'gọi kho hai lần: lần đầu chỉ đọc dữ liệu đã lưu, lần sau mới tải',
-    () async {
-      final RadiusPlacesCubit c = build();
+  test('luôn tải đúng một bán kính cố định; lần đầu chỉ đọc dữ liệu đã lưu, lần sau mới tải', () async {
+    final RadiusPlacesCubit c = build();
 
-      await c.load(center, 500);
+    await c.load(center);
 
-      expect(repo.calls.map((c) => c.cacheOnly).toList(), <bool>[true, false]);
-      expect(repo.calls.every((c) => c.radiusM == 500), isTrue);
-      await c.close();
-    },
-  );
+    expect(repo.calls.map((x) => x.cacheOnly).toList(), <bool>[true, false]);
+    expect(
+      repo.calls.every((x) => x.radiusM == RadiusPlacesCubit.fetchRadiusM),
+      isTrue,
+    );
+    expect(RadiusPlacesCubit.fetchRadiusM, 2000);
+    await c.close();
+  });
 
   test('tải lỗi và không có dữ liệu nào: báo lỗi, danh sách rỗng', () async {
     repo.fresh = (_, __) async => const Left<Failure, List<PlaceDistance>>(
@@ -118,7 +119,7 @@ void main() {
     );
     final RadiusPlacesCubit c = build();
 
-    await c.load(center, 500);
+    await c.load(center);
 
     expect(c.state.status, RadiusPlacesStatus.ready);
     expect(c.state.places, isEmpty);
@@ -126,18 +127,34 @@ void main() {
     await c.close();
   });
 
+  test('tải lại sau lỗi: lỗi được xóa khi có kết quả', () async {
+    int n = 0;
+    repo.fresh = (_, __) async => n++ == 0
+        ? const Left<Failure, List<PlaceDistance>>(ServerFailure('bận'))
+        : Right<Failure, List<PlaceDistance>>(<PlaceDistance>[pd('a')]);
+    final RadiusPlacesCubit c = build();
+
+    await c.load(center);
+    expect(c.state.errorMessage, 'bận');
+    await c.load(center);
+
+    expect(c.state.errorMessage, isNull);
+    expect(ids(c.state), <String>['a']);
+    await c.close();
+  });
+
   test('yêu cầu cũ chạy chậm không ghi đè kết quả của yêu cầu mới', () async {
     final Completer<Result> slow = Completer<Result>();
-    repo.fresh = (_, double radius) => radius == 500
+    repo.fresh = (LatLng origin, _) => origin == center
         ? slow.future
         : Future<Result>.value(
             Right<Failure, List<PlaceDistance>>(<PlaceDistance>[pd('b')]),
           );
     final RadiusPlacesCubit c = build();
 
-    final Future<void> first = c.load(center, 500);
+    final Future<void> first = c.load(center);
     await pumpEventQueue();
-    await c.load(center, 1000);
+    await c.load(elsewhere);
     slow.complete(
       Right<Failure, List<PlaceDistance>>(<PlaceDistance>[pd('a')]),
     );
@@ -152,7 +169,7 @@ void main() {
     repo.fresh = (_, __) => net.future;
     final RadiusPlacesCubit c = build();
 
-    final Future<void> pending = c.load(center, 500);
+    final Future<void> pending = c.load(center);
     await pumpEventQueue();
     c.clear();
     net.complete(Right<Failure, List<PlaceDistance>>(<PlaceDistance>[pd('a')]));
@@ -167,7 +184,7 @@ void main() {
     repo.fresh = (_, __) => net.future;
     final RadiusPlacesCubit c = build();
 
-    final Future<void> pending = c.load(center, 500);
+    final Future<void> pending = c.load(center);
     await pumpEventQueue();
     await c.close();
     net.complete(Right<Failure, List<PlaceDistance>>(<PlaceDistance>[pd('a')]));

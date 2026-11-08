@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+
 import '../../../insights/domain/trip_exporter.dart';
+import '../../../insights/presentation/screens/weekly_summary_screen.dart';
 
 import '../../../../core/di/injection_container.dart';
 import '../../domain/entities/journey.dart';
@@ -49,27 +51,39 @@ class JourneyListScreen extends StatelessWidget {
     final String? error = await cubit.delete(j.id);
     if (error != null) messenger.showSnackBar(SnackBar(content: Text(error)));
   }
+
   Future<void> _export(BuildContext context) async {
     final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
     final result = await sl<TripExporter>().export();
     messenger
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        duration: const Duration(seconds: 15),
-        content: Text(result.fold(
-          (f) => f.message,
-          (ExportResult r) =>
-              'Đã xuất ${r.tripCount} chuyến (${r.pointCount} điểm)'
-              '${r.skippedCount > 0 ? ', bỏ ${r.skippedCount} chuyến cũ chưa có dữ liệu thô' : ''}.',
-        )),
-      ));
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 15),
+          content: Text(
+            result.fold(
+              (f) => f.message,
+              (ExportResult r) =>
+                  'Đã xuất ${r.tripCount} chuyến (${r.pointCount} điểm)'
+                  '${r.skippedCount > 0 ? ', bỏ ${r.skippedCount} chuyến cũ chưa có dữ liệu thô' : ''}.',
+            ),
+          ),
+        ),
+      );
   }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Lịch sử hành trình'),
         actions: <Widget>[
+          IconButton(
+            key: const ValueKey<String>('open_weekly_summary'),
+            tooltip: 'Tổng kết',
+            icon: const Icon(Icons.insights_outlined),
+            onPressed: () => openWeeklySummary(context),
+          ),
           IconButton(
             key: const ValueKey<String>('export_trips'),
             tooltip: 'Xuất dữ liệu huấn luyện',
@@ -115,7 +129,9 @@ class JourneyListScreen extends StatelessWidget {
                 itemBuilder: (BuildContext context, int i) {
                   final Journey j = s.journeys[i];
                   return ListTile(
-                    leading: const CircleAvatar(child: Icon(Icons.directions_walk)),
+                    leading: const CircleAvatar(
+                      child: Icon(Icons.directions_walk),
+                    ),
                     title: Text(j.name),
                     subtitle: Text(
                       '${formatDateTime(j.startedAt.toLocal())}'

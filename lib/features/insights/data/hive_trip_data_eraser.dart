@@ -13,6 +13,7 @@ class HiveTripDataEraser implements TripDataEraser {
 
   static const String _rawPrefix = 'raw:';
   static const String _labelsPrefix = 'labels:';
+  static const String _fixPrefix = 'fix:';
   static const String _corrPrefix = 'corr:';
   static const String _narrPrefix = 'narr:';
 
@@ -25,6 +26,7 @@ class HiveTripDataEraser implements TripDataEraser {
     await _archive.deleteAll(<String>[
       '$_rawPrefix$journeyId',
       '$_labelsPrefix$journeyId',
+      '$_fixPrefix$journeyId',
     ]);
     await _corrections.delete('$_corrPrefix$journeyId');
     await _narratives.delete('$_narrPrefix$journeyId');
@@ -45,7 +47,7 @@ class HiveTripDataEraser implements TripDataEraser {
       }
     }
 
-    scan(_archive, <String>[_rawPrefix, _labelsPrefix]);
+    scan(_archive, <String>[_rawPrefix, _labelsPrefix, _fixPrefix]);
     scan(_corrections, <String>[_corrPrefix]);
     scan(_narratives, <String>[_narrPrefix]);
 

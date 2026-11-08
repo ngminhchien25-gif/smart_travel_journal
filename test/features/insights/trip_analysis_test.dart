@@ -28,34 +28,43 @@ List<TrackPoint> line({
   required int count,
   required double stepSec,
   double startSec = 0,
-}) =>
-    <TrackPoint>[
-      for (int i = 0; i < count; i++)
-        TrackPoint(
-          position: LatLng(lat0 + speed * stepSec * i / mPerDeg, 106.7),
-          accuracyM: 5,
-          timestamp: base.add(
-            Duration(milliseconds: ((startSec + i * stepSec) * 1000).round()),
-          ),
-        ),
-    ];
+}) => <TrackPoint>[
+  for (int i = 0; i < count; i++)
+    TrackPoint(
+      position: LatLng(lat0 + speed * stepSec * i / mPerDeg, 106.7),
+      accuracyM: 5,
+      timestamp: base.add(
+        Duration(milliseconds: ((startSec + i * stepSec) * 1000).round()),
+      ),
+    ),
+];
 
 void main() {
   test('đi bộ, dừng 20 phút, rồi chạy xe: ba đoạn đúng thứ tự', () {
-    final List<TrackPoint> walk = line(speed: 1.4, count: 38, stepSec: 8); // 0..296 s
+    final List<TrackPoint> walk = line(
+      speed: 1.4,
+      count: 38,
+      stepSec: 8,
+    ); // 0..296 s
     final List<TrackPoint> motor = line(
-      lat0: walk.last.position.latitude + 40 / mPerDeg, // cách 40 m sau khi dừng
+      lat0:
+          walk.last.position.latitude + 40 / mPerDeg, // cách 40 m sau khi dừng
       speed: 12,
       count: 60,
       stepSec: 5,
       startSec: 1496,
     );
 
-    final List<TripSegment> segs =
-        analyzeTrip(<TrackPoint>[...walk, ...motor], toy);
+    final List<TripSegment> segs = analyzeTrip(<TrackPoint>[
+      ...walk,
+      ...motor,
+    ], toy);
 
-    expect(segs.map((TripSegment s) => s.runtimeType).toList(),
-        <Type>[TripLeg, TripStay, TripLeg]);
+    expect(segs.map((TripSegment s) => s.runtimeType).toList(), <Type>[
+      TripLeg,
+      TripStay,
+      TripLeg,
+    ]);
 
     final TripLeg first = segs[0] as TripLeg;
     expect(first.mode, 'walk');
@@ -71,30 +80,48 @@ void main() {
     expect(last.distanceM, closeTo(12 * 5 * 59, 20));
   });
 
-  test('khoảng trống dài mà vị trí nhảy xa là mất tín hiệu, không phải điểm dừng', () {
-    final List<TrackPoint> a = line(speed: 1.4, count: 38, stepSec: 8);
-    final List<TrackPoint> b = line(
-      lat0: a.last.position.latitude + 3000 / mPerDeg,
-      speed: 1.4,
-      count: 38,
-      stepSec: 8,
-      startSec: 296 + 600,
-    );
+  test(
+    'khoảng trống dài mà vị trí nhảy xa là mất tín hiệu, không phải điểm dừng',
+    () {
+      final List<TrackPoint> a = line(speed: 1.4, count: 38, stepSec: 8);
+      final List<TrackPoint> b = line(
+        lat0: a.last.position.latitude + 3000 / mPerDeg,
+        speed: 1.4,
+        count: 38,
+        stepSec: 8,
+        startSec: 296 + 600,
+      );
 
-    final List<TripSegment> segs = analyzeTrip(<TrackPoint>[...a, ...b], toy);
+      final List<TripSegment> segs = analyzeTrip(<TrackPoint>[...a, ...b], toy);
 
-    expect(segs.map((TripSegment s) => s.runtimeType).toList(),
-        <Type>[TripLeg, TripGap, TripLeg]);
-  });
+      expect(segs.map((TripSegment s) => s.runtimeType).toList(), <Type>[
+        TripLeg,
+        TripGap,
+        TripLeg,
+      ]);
+    },
+  );
 
   test('dưới 2 điểm: không có đoạn nào', () {
     expect(analyzeTrip(const <TrackPoint>[], toy), isEmpty);
     expect(analyzeTrip(line(speed: 1, count: 1, stepSec: 5), toy), isEmpty);
   });
 
-  test('đoạn quá ít điểm để phân loại nhưng đủ xa: một chặng "unknown"', () {
-    final List<TripSegment> segs =
-        analyzeTrip(line(speed: 1.5, count: 3, stepSec: 30), toy); // ~90 m
+  test('đoạn quá ít điểm để chạy mô hình và đi chậm: quy tắc dự phòng cho là đi bộ', () {
+    final List<TripSegment> segs = analyzeTrip(
+      line(speed: 1.5, count: 3, stepSec: 30),
+      toy,
+    ); // ~90 m, 1,5 m/s
+
+    expect(segs, hasLength(1));
+    expect((segs.single as TripLeg).mode, 'walk');
+  });
+
+  test('đoạn quá ít điểm nhưng nhanh: vẫn là "unknown"', () {
+    final List<TripSegment> segs = analyzeTrip(
+      line(speed: 8, count: 3, stepSec: 30),
+      toy,
+    );
 
     expect(segs, hasLength(1));
     expect((segs.single as TripLeg).mode, 'unknown');
@@ -107,8 +134,7 @@ void main() {
   test('điểm đưa vào lộn xộn thứ tự: kết quả vẫn đúng', () {
     final List<TrackPoint> walk = line(speed: 1.4, count: 38, stepSec: 8);
 
-    final List<TripSegment> segs =
-        analyzeTrip(walk.reversed.toList(), toy);
+    final List<TripSegment> segs = analyzeTrip(walk.reversed.toList(), toy);
 
     expect(segs, hasLength(1));
     expect((segs.single as TripLeg).mode, 'walk');

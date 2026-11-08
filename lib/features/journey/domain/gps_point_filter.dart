@@ -1,9 +1,11 @@
 import '../../../core/geo/geo_utils.dart';
 import 'entities/track_point.dart';
 
+const double kDefaultMaxAccuracyM = 30;
+
 class GpsPointFilter {
   const GpsPointFilter({
-    this.maxAccuracyM = 30,
+    this.maxAccuracyM = kDefaultMaxAccuracyM,
     this.maxSpeedMps = 40,
     this.minDistanceM = 10,
   });

@@ -14,6 +14,9 @@ import 'package:smart_travel_journal/features/insights/domain/trip_evaluation.da
 import 'package:smart_travel_journal/features/journey/domain/entities/track_point.dart';
 
 const String dataPath = 'ml/data/diago_trips.json';
+const Set<String> excludedTripIds = <String>{
+  'c82fb210-d4fe-483c-a6d7-c65fab7ca0c3',
+};
 const String outPath = 'ml/out/trip_eval.json';
 
 void main() {
@@ -27,12 +30,19 @@ void main() {
     int n = 0;
     for (final dynamic t in json['trips'] as List<dynamic>) {
       final Map<String, dynamic> trip = t as Map<String, dynamic>;
+      if (excludedTripIds.contains(trip['id'])) continue;
       final List<TrackPoint> points = <TrackPoint>[
         for (final dynamic p in trip['points'] as List<dynamic>)
           TrackPoint(
-            position: LatLng((p[1] as num).toDouble(), (p[2] as num).toDouble()),
+            position: LatLng(
+              (p[1] as num).toDouble(),
+              (p[2] as num).toDouble(),
+            ),
             accuracyM: (p[3] as num).toDouble(),
-            timestamp: DateTime.fromMillisecondsSinceEpoch(p[0] as int, isUtc: true),
+            timestamp: DateTime.fromMillisecondsSinceEpoch(
+              p[0] as int,
+              isUtc: true,
+            ),
           ),
       ];
       if (points.length < 2) continue;
@@ -42,7 +52,8 @@ void main() {
       ];
       final int startMs = trip['start_ms'] as int;
       final int endMs =
-          (trip['end_ms'] as int?) ?? points.last.timestamp.millisecondsSinceEpoch;
+          (trip['end_ms'] as int?) ??
+          points.last.timestamp.millisecondsSinceEpoch;
 
       final List<TripSegment> segments = analyzeTrip(
         points,
@@ -50,12 +61,16 @@ void main() {
         startedAt: DateTime.fromMillisecondsSinceEpoch(startMs, isUtc: true),
         endedAt: DateTime.fromMillisecondsSinceEpoch(endMs, isUtc: true),
       );
-      final TripEvaluation e =
-          evaluateTrip(segments: segments, truth: labelSpans(labels, endMs));
+      final TripEvaluation e = evaluateTrip(
+        segments: segments,
+        truth: labelSpans(labels, endMs),
+      );
 
       n++;
       // ignore: avoid_print
-      print('--- Chuyến $n (${trip['id']}), ${points.length} điểm ---\n${e.report()}');
+      print(
+        '--- Chuyến $n (${trip['id']}), ${points.length} điểm ---\n${e.report()}',
+      );
       total = total + e;
     }
 

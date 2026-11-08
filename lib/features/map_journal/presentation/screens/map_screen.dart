@@ -76,7 +76,6 @@ class _MapScreenState extends State<MapScreen> {
 
   LatLng? _center;
   LatLng? _placesCenter;
-  double? _placesRadius;
 
   @override
   void initState() {
@@ -98,19 +97,19 @@ class _MapScreenState extends State<MapScreen> {
     final LatLng? c = _center;
     if (!r.enabled || !r.showPlaces || c == null) {
       _placesCenter = null;
-      _placesRadius = null;
       _places.clear();
       return;
     }
+    // Đổi bán kính không tải lại: thanh trượt chỉ lọc trên dữ liệu đã có.
     final LatLng? loaded = _placesCenter;
-    final bool sameArea =
-        loaded != null &&
-        _placesRadius == r.radiusM &&
-        haversineM(loaded, c) <= _reloadDistanceM;
-    if (sameArea) return;
+    if (loaded != null && haversineM(loaded, c) <= _reloadDistanceM) return;
     _placesCenter = c;
-    _placesRadius = r.radiusM;
-    _places.load(c, r.radiusM);
+    _places.load(c);
+  }
+
+  void _retryPlaces() {
+    _placesCenter = null;
+    _syncPlaces();
   }
 
   void _centerOn(GeoPosition position, {required bool firstFix}) {
@@ -510,6 +509,8 @@ class _MapScreenState extends State<MapScreen> {
                                                           _radius.toggleNotes,
                                                       onTogglePlaces:
                                                           _radius.togglePlaces,
+                                                      onRetryPlaces:
+                                                          _retryPlaces,
                                                     );
                                                   },
                                             ),

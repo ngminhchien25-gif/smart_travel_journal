@@ -16,6 +16,7 @@ class RadiusFilterBar extends StatelessWidget {
     required this.onRadiusChanged,
     required this.onToggleNotes,
     required this.onTogglePlaces,
+    this.onRetryPlaces,
   });
 
   final RadiusFilterState state;
@@ -32,6 +33,7 @@ class RadiusFilterBar extends StatelessWidget {
   final ValueChanged<double> onRadiusChanged;
   final VoidCallback onToggleNotes;
   final VoidCallback onTogglePlaces;
+  final VoidCallback? onRetryPlaces;
 
   String _summary() {
     final List<String> parts = <String>[];
@@ -145,19 +147,28 @@ class RadiusFilterBar extends StatelessWidget {
                   ),
                 ),
               if (state.showPlaces && placesError != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text(
-                    placesError!,
-                    key: const ValueKey<String>('radius_places_error'),
-                    style: small,
-                  ),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        placesError!,
+                        key: const ValueKey<String>('radius_places_error'),
+                        style: small,
+                      ),
+                    ),
+                    if (onRetryPlaces != null)
+                      TextButton(
+                        key: const ValueKey<String>('radius_places_retry'),
+                        onPressed: onRetryPlaces,
+                        child: const Text('Thử lại'),
+                      ),
+                  ],
                 ),
               if (state.showPlaces && state.radiusM > 2000)
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
                   child: Text(
-                    'Bán kính lớn: OpenStreetMap chỉ trả về một phần địa điểm.',
+                    'Địa điểm chỉ được lấy trong 2 km quanh bạn.',
                     key: const ValueKey<String>('radius_places_note'),
                     style: small,
                   ),

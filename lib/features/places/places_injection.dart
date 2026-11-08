@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:get_it/get_it.dart';
 import 'package:latlong2/latlong.dart';
 
 import 'data/ai_config.dart';
 import 'data/datasources/overpass_data_source.dart';
 import 'data/datasources/place_local_data_source.dart';
+import 'data/place_seed_loader.dart';
 import 'data/places_hive_setup.dart';
 import 'data/repositories/ai_recommender_impl.dart';
 import 'data/repositories/ai_suggestion_cache_impl.dart';
@@ -24,9 +28,11 @@ List<String> _parseUrls(String raw) => raw
     .map((String s) => s.trim())
     .where((String s) => s.isNotEmpty)
     .toList();
+
 Future<void> initPlaces(GetIt sl) async {
   final boxes = await openPlacesBoxes();
   const AiConfig aiConfig = AiConfig();
+  final PlaceSeedMeta seedMeta = HiveSeedMeta(boxes.areas);
 
   sl
     ..registerLazySingleton<Dio>(
@@ -67,8 +73,17 @@ Future<void> initPlaces(GetIt sl) async {
         areasBox: boxes.areas,
       ),
     )
+    ..registerLazySingleton<PlaceSeedMeta>(() => seedMeta)
+    ..registerLazySingleton(
+      () => PlaceSeedLoader(
+        loadAsset: rootBundle.loadString,
+        local: sl<PlaceLocalDataSource>(),
+        meta: seedMeta,
+      ),
+    )
     ..registerLazySingleton<PlaceRepository>(
-      () => PlaceRepositoryImpl(sl(), sl()),
+      () =>
+          PlaceRepositoryImpl(sl(), sl(), coverage: () => seedMeta.coverage()),
     )
     ..registerLazySingleton<AiRecommender>(
       () => AiRecommenderImpl(sl<Dio>(), aiConfig),
@@ -84,4 +99,6 @@ Future<void> initPlaces(GetIt sl) async {
         autoExpand: true,
       ),
     );
+
+  unawaited(sl<PlaceSeedLoader>().ensureSeeded());
 }

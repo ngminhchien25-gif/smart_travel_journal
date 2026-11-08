@@ -43,19 +43,21 @@ class RadiusPlacesCubit extends Cubit<RadiusPlacesState> {
        _debounce = debounce,
        super(const RadiusPlacesState());
 
+  static const double fetchRadiusM = 2000;
+
   final PlaceRepository Function() _repository;
   final Duration _debounce;
   int _request = 0;
 
   bool _stale(int id) => isClosed || id != _request;
 
-  Future<void> load(LatLng center, double radiusM) async {
+  Future<void> load(LatLng center) async {
     final int id = ++_request;
     final PlaceRepository repo = _repository();
     emit(state.copyWith(status: RadiusPlacesStatus.loading, clearError: true));
 
     final Either<Failure, List<PlaceDistance>> cached = await repo
-        .getPlacesNear(center, radiusM, cacheOnly: true);
+        .getPlacesNear(center, fetchRadiusM, cacheOnly: true);
     if (_stale(id)) return;
     final List<PlaceDistance>? cachedItems = cached.fold<List<PlaceDistance>?>(
       (Failure _) => null,
@@ -70,7 +72,7 @@ class RadiusPlacesCubit extends Cubit<RadiusPlacesState> {
 
     final Either<Failure, List<PlaceDistance>> fresh = await repo.getPlacesNear(
       center,
-      radiusM,
+      fetchRadiusM,
     );
     if (_stale(id)) return;
     fresh.fold(

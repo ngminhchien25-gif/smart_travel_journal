@@ -1,0 +1,301 @@
+import json, os, tempfile, unittest, urllib.error
+import fetch_places as fp
+
+
+def el(t, i, tags, lat=10.0, lon=106.0, center=False):
+    e = {"type": t, "id": i, "tags": tags}
+    if center:
+        e["center"] = {"lat": lat, "lon": lon}
+    else:
+        e["lat"], e["lon"] = lat, lon
+    return e
+
+
+class Parse(unittest.TestCase):
+    def test_categories_follow_the_dart_rules(self):
+        data = {"elements": [
+            el("node", 1, {"amenity": "cafe", "name": "A"}),
+            el("node", 2, {"amenity": "restaurant", "name": "B"}),
+            el("node", 3, {"tourism": "hotel", "name": "C"}),
+            el("node", 4, {"tourism": "museum", "name": "D"}),
+            el("node", 5, {"shop": "mall", "name": "E"}),
+        ]}
+        self.assertEqual([p[2] for p in fp.parse_elements(data)], ["ca_phe", "an_uong", "luu_tru", "tham_quan", "mua_sam"])
+
+    def test_skips_unnamed_unknown_and_without_coordinates(self):
+        data = {"elements": [
+            el("node", 1, {"amenity": "cafe"}),
+            el("node", 2, {"amenity": "bank", "name": "X"}),
+            {"type": "node", "id": 3, "tags": {"amenity": "cafe", "name": "Y"}},
+            el("node", 4, {"amenity": "cafe", "name": "   "}),
+            el("node", 5, {"amenity": "cafe", "name": "OK"}),
+        ]}
+        self.assertEqual([p[1] for p in fp.parse_elements(data)], ["OK"])
+
+    def test_way_uses_center_and_vietnamese_name_wins(self):
+        data = {"elements": [el("way", 9, {"amenity": "cafe", "name": "Cafe", "name:vi": " Cà phê "}, 10.5, 106.5, center=True)]}
+        p = fp.parse_elements(data)[0]
+        self.assertEqual((p[0], p[1], p[3], p[4]), ("way/9", "Cà phê", 10.5, 106.5))
+
+    def test_dedupes_and_truncates(self):
+        data = {"elements": [el("node", 1, {"amenity": "cafe", "name": "x" * 300}), el("node", 1, {"amenity": "cafe", "name": "dup"})]}
+        out = fp.parse_elements(data)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(len(out[0][1]), 120)
+
+    def test_missing_elements_raises(self):
+        with self.assertRaises(ValueError):
+            fp.parse_elements({"remark": "x"})
+
+
+class Tiles(unittest.TestCase):
+    def test_tiles_cover_the_circle_and_exclude_far_corners(self):
+        c, r = (10.78, 106.7), 10000
+        tiles = fp.tiles_in_circle(c, r, 0.03)
+        self.assertTrue(any(s <= c[0] <= n and w <= c[1] <= e for s, w, n, e in tiles))
+        for s, w, n, e in tiles:
+            nl, no = min(max(c[0], s), n), min(max(c[1], w), e)
+            self.assertLessEqual(fp.haversine_m(c[0], c[1], nl, no), r)
+        import random
+        random.seed(1)
+        for _ in range(500):
+            dlat, dlon = random.uniform(-1, 1) * 0.08, random.uniform(-1, 1) * 0.08
+            p = (c[0] + dlat, c[1] + dlon)
+            if fp.haversine_m(c[0], c[1], p[0], p[1]) <= r:
+                self.assertTrue(any(s <= p[0] < n and w <= p[1] < e for s, w, n, e in tiles))
+
+    def test_bigger_radius_means_more_tiles(self):
+        self.assertGreater(len(fp.tiles_in_circle((10.78, 106.7), 20000, 0.03)), len(fp.tiles_in_circle((10.78, 106.7), 5000, 0.03)))
+
+
+import re
+
+BBOX = re.compile(r"\((-?\d+\.\d+),(-?\d+\.\d+),(-?\d+\.\d+),(-?\d+\.\d+)\)")
+
+
+def bbox_of(q):
+    s, w, n, e = (float(x) for x in BBOX.search(q).groups())
+    return s, w, n, e
+
+
+def http(code):
+    return urllib.error.HTTPError("https://x/y", code, "err", {}, None)
+
+
+QUIET = dict(sleep=lambda s: None, log=lambda *a: None)
+
+
+class Fetch(unittest.TestCase):
+    def test_falls_back_to_next_endpoint_on_connection_failure(self):
+        calls = []
+
+        def post(endpoint, q, t):
+            calls.append(endpoint)
+            if endpoint == "https://a/x":
+                raise urllib.error.URLError("down")
+            return {"elements": [el("node", 1, {"amenity": "cafe", "name": "A"})]}
+
+        pool = fp.EndpointPool(["https://a/x", "https://b/x"])
+        got = fp.fetch_tile(pool, "q", 5, 2, post=post, **QUIET)
+        self.assertEqual(len(got), 1)
+        self.assertEqual(calls, ["https://a/x", "https://a/x", "https://b/x"])
+
+    def test_dead_endpoint_is_skipped_from_then_on(self):
+        calls = []
+
+        def post(endpoint, q, t):
+            calls.append(endpoint)
+            if endpoint == "https://dead/x":
+                raise urllib.error.URLError("timed out")
+            return {"elements": []}
+
+        pool = fp.EndpointPool(["https://dead/x", "https://ok/x"])
+        fp.fetch_tile(pool, "q", 5, 2, post=post, **QUIET)
+        calls.clear()
+        fp.fetch_tile(pool, "q", 5, 2, post=post, **QUIET)
+        self.assertEqual(calls, ["https://ok/x"]) 
+        self.assertEqual(pool.active(), ["https://ok/x"])
+
+    def test_overload_is_retried_and_allows_splitting(self):
+        def post(e, q, t):
+            raise http(502)
+
+        with self.assertRaises(fp.TileFailed) as cm:
+            fp.fetch_tile(fp.EndpointPool(["https://a/x"]), "q", 5, 2, post=post, **QUIET)
+        self.assertTrue(cm.exception.split_ok)
+
+    def test_overload_does_not_disable_the_primary_endpoint(self):
+        pool = fp.EndpointPool(["https://a/x"])
+
+        def post(e, q, t):
+            raise http(502)
+
+        for _ in range(3):
+            with self.assertRaises(fp.TileFailed):
+                fp.fetch_tile(pool, "q", 5, 2, post=post, **QUIET)
+        self.assertEqual(pool.active(), ["https://a/x"])
+
+    def test_read_timeout_allows_splitting(self):
+        def post(e, q, t):
+            raise TimeoutError("read timed out")
+
+        with self.assertRaises(fp.TileFailed) as cm:
+            fp.fetch_tile(fp.EndpointPool(["https://a/x"]), "q", 5, 1, post=post, **QUIET)
+        self.assertTrue(cm.exception.split_ok)
+
+    def test_pure_connection_failure_does_not_allow_splitting(self):
+        def post(e, q, t):
+            raise urllib.error.URLError("unreachable")
+
+        with self.assertRaises(fp.TileFailed) as cm:
+            fp.fetch_tile(fp.EndpointPool(["https://a/x"]), "q", 5, 2, post=post, **QUIET)
+        self.assertFalse(cm.exception.split_ok)
+
+    def test_bad_request_is_not_retried(self):
+        calls = []
+
+        def post(e, q, t):
+            calls.append(1)
+            raise http(400)
+
+        with self.assertRaises(fp.TileFailed):
+            fp.fetch_tile(fp.EndpointPool(["https://a/x"]), "q", 5, 3, post=post, **QUIET)
+        self.assertEqual(len(calls), 1)
+
+    def test_runtime_error_remark_counts_as_failure_and_allows_splitting(self):
+        def post(e, q, t):
+            return {"elements": [], "remark": "runtime error: Query timed out"}
+
+        with self.assertRaises(fp.TileFailed) as cm:
+            fp.fetch_tile(fp.EndpointPool(["https://a/x"]), "q", 5, 1, post=post, **QUIET)
+        self.assertTrue(cm.exception.split_ok)
+
+
+class Adaptive(unittest.TestCase):
+    TILE = (10.74, 106.65, 10.77, 106.68)
+
+    def run_tile(self, post, cache, max_depth=3, endpoints=("https://a/x",)):
+        return fp.fetch_tile_adaptive(self.TILE, fp.EndpointPool(list(endpoints)), cache, 5, 1, 0,
+                                      max_depth, post=post, **QUIET)
+
+    def heavy_server(self, calls):
+        """Ô lớn (cạnh >= 0,02°) thì quá tải; ô nhỏ hơn thì trả về một địa điểm ở tâm ô."""
+        def post(endpoint, q, t):
+            s, w, n, e = bbox_of(q)
+            calls.append(round(n - s, 4))
+            if n - s > 0.02:
+                raise http(502)
+            return {"elements": [el("node", int(s * 1e5 + w * 1e3), {"amenity": "cafe", "name": f"P{s:.4f}"}, (s + n) / 2, (w + e) / 2)]}
+        return post
+
+    def test_heavy_tile_is_split_and_results_are_merged(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as d:
+            places, failed = self.run_tile(self.heavy_server(calls), d)
+        self.assertEqual(failed, [])
+        self.assertEqual(len(places), 4)          
+        self.assertEqual(calls, [0.03] + [0.015] * 4)
+
+    def test_rerun_resumes_from_split_marker_without_asking_the_big_tile_again(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as d:
+            self.run_tile(self.heavy_server(calls), d)
+            calls.clear()
+            places, failed = self.run_tile(self.heavy_server(calls), d)
+        self.assertEqual((len(places), failed), (4, []))
+        self.assertEqual(calls, [])               
+
+    def test_rerun_retries_only_the_failed_sub_tiles(self):
+        bad_once = {"fail": True}
+        calls = []
+
+        def post(endpoint, q, t):
+            s, w, n, e = bbox_of(q)
+            calls.append((round(s, 4), round(w, 4), round(n - s, 4)))
+            if n - s > 0.02:
+                raise http(502)
+            if bad_once["fail"] and (round(s, 4), round(w, 4)) == (10.755, 106.665):
+                raise http(502)
+            return {"elements": [el("node", int(s * 1e5 + w * 1e3), {"amenity": "cafe", "name": "x"}, (s + n) / 2, (w + e) / 2)]}
+
+        with tempfile.TemporaryDirectory() as d:
+            _, failed = self.run_tile(post, d, max_depth=1)
+            self.assertEqual(len(failed), 1)
+            bad_once["fail"] = False
+            calls.clear()
+            places, failed = self.run_tile(post, d, max_depth=1)
+        self.assertEqual(failed, [])
+        self.assertEqual(len(places), 4)
+        self.assertEqual(len(calls), 1)          
+
+    def test_gives_up_after_max_depth_and_reports_the_leaf_tiles(self):
+        def post(e, q, t):
+            raise http(502)
+
+        with tempfile.TemporaryDirectory() as d:
+            places, failed = self.run_tile(post, d, max_depth=1)
+        self.assertEqual(places, [])
+        self.assertEqual(len(failed), 4)
+
+    def test_connection_failure_does_not_trigger_splitting(self):
+        calls = []
+
+        def post(e, q, t):
+            calls.append(1)
+            raise urllib.error.URLError("unreachable")
+
+        with tempfile.TemporaryDirectory() as d:
+            places, failed = self.run_tile(post, d)
+        self.assertEqual((places, failed), ([], [self.TILE]))
+        self.assertLessEqual(len(calls), 2)    
+
+
+class Build(unittest.TestCase):
+    def run_build(self, post, cache, **kw):
+        return fp.build_seed((10.8535, 106.6400), 4, 0.03, ["https://a/x"], cache, post=post,
+                             now=lambda: 1234567, pause=0, retries=1, **QUIET, **kw)
+
+    def test_header_rounds_center_and_shrinks_radius(self):
+        with tempfile.TemporaryDirectory() as d:
+            seed, failed = self.run_build(lambda e, q, t: {"elements": [el("node", 1, {"amenity": "cafe", "name": "A"})]}, d)
+        self.assertEqual(seed["center"], [10.85, 106.64])
+        shift = fp.haversine_m(10.8535, 106.64, 10.85, 106.64)
+        self.assertEqual(seed["radius_m"], int(4000 - shift))
+        self.assertLess(seed["radius_m"], 4000)
+        self.assertEqual((seed["v"], failed), (1234567, []))
+        self.assertEqual([p[0] for p in seed["places"]], ["node/1"])  
+
+    def test_resume_does_not_download_cached_tiles_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            n = []
+            post = lambda e, q, t: (n.append(1), {"elements": []})[1]
+            self.run_build(post, d)
+            first = len(n)
+            self.run_build(post, d)
+            self.assertEqual(len(n), first)
+
+    def test_stops_early_when_no_endpoint_is_reachable(self):
+        calls = []
+
+        def post(e, q, t):
+            calls.append(1)
+            raise urllib.error.URLError("down")
+
+        with tempfile.TemporaryDirectory() as d:
+            seed, failed = fp.build_seed((10.8535, 106.64), 4, 0.03, ["https://a/x"], d, post=post,
+                                         pause=0, retries=2, **QUIET)
+            self.assertEqual(os.listdir(d), [])
+        self.assertEqual(seed["places"], [])
+        self.assertTrue(failed)
+        self.assertEqual(len(calls), 2)           
+
+    def test_output_is_valid_json_with_the_columns_the_app_reads(self):
+        with tempfile.TemporaryDirectory() as d:
+            seed, _ = self.run_build(lambda e, q, t: {"elements": [el("node", 7, {"amenity": "cafe", "name": "Cà phê"})]}, d)
+        text = json.dumps(seed, separators=(",", ":"), ensure_ascii=False)
+        self.assertTrue(text.startswith('{"v":'))
+        self.assertEqual(json.loads(text)["places"][0], ["node/7", "Cà phê", "ca_phe", 10.0, 106.0])
+
+
+if __name__ == "__main__":
+    unittest.main()

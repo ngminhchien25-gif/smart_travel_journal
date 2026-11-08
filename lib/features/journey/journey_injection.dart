@@ -1,5 +1,6 @@
 import 'package:get_it/get_it.dart';
 
+import '../insights/domain/fix_stats.dart';
 import 'presentation/cubit/journeys_cubit.dart';
 import 'data/datasources/journey_local_data_source.dart';
 import 'data/journey_hive_setup.dart';
@@ -66,6 +67,7 @@ Future<void> initJourney(GetIt sl) async {
         onModeLabel: (String id, int t, String m) =>
             sl<TripArchive>().addLabel(id, t, m),
         readModeLabel: (String id) async => sl<TripArchive>().currentLabel(id),
+        onFixStats: (String id, FixStats s) => sl<FixStatsStore>().save(id, s),
       ),
     );
 }
