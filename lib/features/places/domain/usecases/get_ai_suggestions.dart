@@ -35,8 +35,13 @@ class GetAiSuggestionsParams extends Equatable {
   final bool cacheOnly;
 
   @override
-  List<Object?> get props =>
-      <Object?>[origin, radiusM, topK, forceRefresh, cacheOnly];
+  List<Object?> get props => <Object?>[
+    origin,
+    radiusM,
+    topK,
+    forceRefresh,
+    cacheOnly,
+  ];
 }
 
 class GetAiSuggestions
@@ -48,8 +53,8 @@ class GetAiSuggestions
     this._cache, {
     RecommendationEngine engine = const RecommendationEngine(),
     DateTime Function()? clock,
-  })  : _engine = engine,
-        _clock = clock ?? DateTime.now;
+  }) : _engine = engine,
+       _clock = clock ?? DateTime.now;
 
   static const double minRadiusM = 100;
   static const double maxRadiusM = 5000;
@@ -111,8 +116,9 @@ class GetAiSuggestions
       return Left<Failure, List<AiSuggestion>>(placesR.leftOrNull!);
     }
 
-    final List<PlaceDistance> candidates =
-        _balanced(_unsaved(placesR.rightOrNull!, notes));
+    final List<PlaceDistance> candidates = _balanced(
+      _unsaved(placesR.rightOrNull!, notes),
+    );
     if (candidates.isEmpty) {
       return const Right<Failure, List<AiSuggestion>>(<AiSuggestion>[]);
     }
@@ -122,19 +128,24 @@ class GetAiSuggestions
     };
 
     final bool useProfile = notes.length >= _engine.config.minNotesForProfile;
-    final Either<Failure, List<AiPick>> picksR = await _ai.recommend(AiContext(
-      slot: slot,
-      hour: now.hour,
-      profile: useProfile ? _engine.categoryAffinity(notes) : null,
-      places: candidates,
-      topK: p.topK,
-    ));
+    final Either<Failure, List<AiPick>> picksR = await _ai.recommend(
+      AiContext(
+        slot: slot,
+        hour: now.hour,
+        profile: useProfile ? _engine.categoryAffinity(notes) : null,
+        places: candidates,
+        topK: p.topK,
+      ),
+    );
     if (picksR.isLeft()) {
       return Left<Failure, List<AiSuggestion>>(picksR.leftOrNull!);
     }
 
-    final List<AiSuggestion> suggestions =
-        _join(picksR.rightOrNull!, byId, nowUtc);
+    final List<AiSuggestion> suggestions = _join(
+      picksR.rightOrNull!,
+      byId,
+      nowUtc,
+    );
     if (suggestions.isEmpty) {
       return const Right<Failure, List<AiSuggestion>>(<AiSuggestion>[]);
     }
@@ -149,7 +160,9 @@ class GetAiSuggestions
           tip: s.tip,
         ),
     ]);
-    return Right<Failure, List<AiSuggestion>>(suggestions.take(p.topK).toList());
+    return Right<Failure, List<AiSuggestion>>(
+      suggestions.take(p.topK).toList(),
+    );
   }
 
   Future<List<AiSuggestion>> _fromCache(
@@ -167,8 +180,7 @@ class GetAiSuggestions
       p.origin,
       p.radiusM,
       cacheOnly: true,
-    ))
-        .rightOrNull;
+    )).rightOrNull;
     if (local == null) return const <AiSuggestion>[];
 
     final Map<String, PlaceDistance> byId = <String, PlaceDistance>{
@@ -178,21 +190,32 @@ class GetAiSuggestions
   }
 
   List<PlaceDistance> _unsaved(List<PlaceDistance> places, List<Note> notes) =>
-      places.where((PlaceDistance pd) => !_alreadySaved(pd.place, notes)).toList();
+      places
+          .where(
+            (PlaceDistance pd) =>
+                pd.place.category != NoteCategory.other &&
+                !_alreadySaved(pd.place, notes),
+          )
+          .toList();
 
   bool _alreadySaved(Place place, List<Note> notes) => notes.any(
-        (Note n) => haversineM(n.position, place.position) <= savedNoteRadiusM,
-      );
+    (Note n) => haversineM(n.position, place.position) <= savedNoteRadiusM,
+  );
 
   List<PlaceDistance> _balanced(List<PlaceDistance> places) {
     final List<PlaceDistance> nearestFirst = List<PlaceDistance>.of(places)
-      ..sort((PlaceDistance a, PlaceDistance b) => a.distanceM.compareTo(b.distanceM));
+      ..sort(
+        (PlaceDistance a, PlaceDistance b) =>
+            a.distanceM.compareTo(b.distanceM),
+      );
 
     final Map<NoteCategory, List<PlaceDistance>> buckets =
         <NoteCategory, List<PlaceDistance>>{};
     for (final PlaceDistance pd in nearestFirst) {
-      final List<PlaceDistance> bucket =
-          buckets.putIfAbsent(pd.place.category, () => <PlaceDistance>[]);
+      final List<PlaceDistance> bucket = buckets.putIfAbsent(
+        pd.place.category,
+        () => <PlaceDistance>[],
+      );
       if (bucket.length < maxPerCategory) bucket.add(pd);
     }
 
@@ -207,8 +230,9 @@ class GetAiSuggestions
       }
       if (!added) break;
     }
-    return out
-      ..sort((PlaceDistance a, PlaceDistance b) => a.distanceM.compareTo(b.distanceM));
+    return out..sort(
+      (PlaceDistance a, PlaceDistance b) => a.distanceM.compareTo(b.distanceM),
+    );
   }
 
   List<AiSuggestion> _join(
@@ -221,15 +245,17 @@ class GetAiSuggestions
     for (final AiPick pick in picks) {
       final PlaceDistance? pd = byId[pick.placeId];
       if (pd == null || !seen.add(pick.placeId)) continue;
-      out.add(AiSuggestion(
-        place: pd.place,
-        distanceM: pd.distanceM,
-        score: pick.score.clamp(0.0, 1.0).toDouble(),
-        reason: pick.reason,
-        generatedAt: generatedAt,
-        bestFor: pick.bestFor,
-        tip: pick.tip,
-      ));
+      out.add(
+        AiSuggestion(
+          place: pd.place,
+          distanceM: pd.distanceM,
+          score: pick.score.clamp(0.0, 1.0).toDouble(),
+          reason: pick.reason,
+          generatedAt: generatedAt,
+          bestFor: pick.bestFor,
+          tip: pick.tip,
+        ),
+      );
     }
     out.sort((AiSuggestion a, AiSuggestion b) {
       final int byScore = b.score.compareTo(a.score);

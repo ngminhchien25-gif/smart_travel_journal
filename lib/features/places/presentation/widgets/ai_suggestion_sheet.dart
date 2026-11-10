@@ -34,6 +34,16 @@ Future<void> showAiSuggestionSheet(
             ),
           ),
           const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Dữ liệu địa điểm © OpenStreetMap contributors',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+            ),
+          ),
           Expanded(child: AiPlacesView(onSelectPlace: onSelectPlace)),
         ],
       ),

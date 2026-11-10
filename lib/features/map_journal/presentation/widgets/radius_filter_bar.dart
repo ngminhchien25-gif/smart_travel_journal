@@ -173,6 +173,15 @@ class RadiusFilterBar extends StatelessWidget {
                     style: small,
                   ),
                 ),
+              if (state.showPlaces)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    '© OpenStreetMap contributors',
+                    key: const ValueKey<String>('radius_osm_credit'),
+                    style: small,
+                  ),
+                ),
               const SizedBox(height: 6),
             ],
           ],

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import 'privacy_screen.dart';
 import '../../../../core/di/injection_container.dart';
 import '../../../journey/presentation/journey_format.dart';
 import '../../domain/period_stats.dart';
@@ -34,7 +35,17 @@ class WeeklySummaryScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Tổng kết hành trình')),
+      appBar: AppBar(
+        title: const Text('Tổng kết hành trình'),
+        actions: <Widget>[
+          IconButton(
+            key: const ValueKey<String>('open_privacy'),
+            tooltip: 'Quyền riêng tư và dữ liệu',
+            icon: const Icon(Icons.privacy_tip_outlined),
+            onPressed: () => openPrivacy(context),
+          ),
+        ],
+      ),
       body: BlocBuilder<WeeklySummaryCubit, WeeklySummaryState>(
         builder: (BuildContext context, WeeklySummaryState s) {
           return SingleChildScrollView(

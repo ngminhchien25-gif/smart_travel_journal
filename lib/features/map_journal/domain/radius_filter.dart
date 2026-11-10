@@ -1,5 +1,6 @@
 import 'package:latlong2/latlong.dart';
 
+import '../../notes/domain/entities/note_category.dart';
 import '../../../core/geo/geo_utils.dart';
 import '../../places/domain/entities/place.dart';
 
@@ -67,6 +68,7 @@ List<PlaceDistance> selectPlacesToShow({
   final List<PlaceDistance> out = <PlaceDistance>[];
   for (final ({PlaceDistance item, double distanceM}) r in inside) {
     final Place p = r.item.place;
+    if (p.category == NoteCategory.other) continue;
     if (categoryAllowed != null && !categoryAllowed(p)) continue;
     if (notePositions.any(
       (LatLng n) => haversineM(n, p.position) <= kSavedNoteRadiusM,

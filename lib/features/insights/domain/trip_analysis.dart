@@ -78,6 +78,7 @@ class TripAnalysisConfig {
     this.fallbackWalkMaxSpeedMps = 2.0,
     this.fallbackMinShortSteps = 3,
     this.fallbackStepMaxGapSec = 60,
+    this.sparseWindowCoverage = 0.3,
   });
 
   final double stayMinSec;
@@ -100,6 +101,7 @@ class TripAnalysisConfig {
   final int fallbackMinShortSteps;
 
   final double fallbackStepMaxGapSec;
+  final double sparseWindowCoverage;
 }
 
 class _Span {
@@ -267,6 +269,24 @@ String _fallbackMode(
   return speed < c.fallbackWalkMaxSpeedMps ? 'walk' : 'unknown';
 }
 
+bool _sparseSlowRun(
+  List<TrackPoint> run,
+  List<ModeWindow> windows,
+  TripAnalysisConfig c,
+) {
+  if (c.sparseWindowCoverage <= 0) return false;
+  final int runMs = run.last.timestamp
+      .difference(run.first.timestamp)
+      .inMilliseconds;
+  if (runMs <= 0) return false;
+  int covered = 0;
+  for (final ModeWindow w in windows) {
+    covered += w.endMs - w.startMs;
+  }
+  if (covered >= c.sparseWindowCoverage * runMs) return false;
+  return _fallbackMode(run, _pathLengthM(run), c) == 'walk';
+}
+
 void _addRun(
   List<TripSegment> out,
   List<TrackPoint> run,
@@ -283,7 +303,7 @@ void _addRun(
     stay: c.stayProbability,
   );
 
-  if (windows.isEmpty) {
+  if (windows.isEmpty || _sparseSlowRun(run, windows, c)) {
     final double lengthM = _pathLengthM(run);
     if (lengthM >= c.minRunDistM) {
       out.add(

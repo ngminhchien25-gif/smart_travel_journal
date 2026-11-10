@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Tải trước địa điểm từ OpenStreetMap (qua Overpass) quanh một vùng, ghi ra assets/places/places_seed.json.
 
 Ứng dụng đọc tệp này lúc cài và dùng làm nguồn địa điểm chính, nên gợi ý AI và bộ lọc bán kính không
@@ -25,17 +26,37 @@ DEFAULT_ENDPOINTS = [
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ]
 
+# Phải khớp categoryFromTags trong lib/features/places/data/datasources/overpass_data_source.dart.
 FOOD = {"restaurant", "fast_food", "bar", "pub", "food_court", "ice_cream"}
 LODGING = {"hotel", "hostel", "guest_house", "apartment"}
 SIGHT = {"attraction", "museum", "gallery", "viewpoint", "zoo", "theme_park"}
 SHOPS = {"mall", "supermarket", "convenience", "department_store", "clothes", "books"}
+
+# Lớp "landmarks": nơi để đặt tên cho điểm dừng (ngân hàng, nhà thờ, trường học...). Ứng dụng không dùng
+# chúng để gợi ý đi chơi nên chúng thuộc nhóm "khac".
+LANDMARK_AMENITY = {
+    "bank", "place_of_worship", "school", "university", "college", "kindergarten", "hospital", "clinic",
+    "pharmacy", "fuel", "cinema", "theatre", "library", "internet_cafe", "post_office", "marketplace",
+    "community_centre",
+}
+LANDMARK_LEISURE = {"park", "fitness_centre", "sports_centre", "stadium"}
+
+# Nhóm nào thuộc lớp nào: ghi một lớp thì giữ nguyên các lớp còn lại trong tệp kết quả.
+LAYERS = {
+    "main": {"an_uong", "ca_phe", "tham_quan", "luu_tru", "mua_sam"},
+    "landmarks": {"khac"},
+}
 
 MAX_NAME = 120
 USER_AGENT = "Diago-places-seed/1.0 (do an chuyen nganh; tai truoc dia diem mot lan)"
 EARTH_R = 6371000.0
 
 
-def category_of(tags):
+def category_of(tags, layer="main"):
+    if layer == "landmarks":
+        if tags.get("amenity") in LANDMARK_AMENITY or tags.get("leisure") in LANDMARK_LEISURE:
+            return "khac"
+        return None
     amenity, tourism, shop = tags.get("amenity"), tags.get("tourism"), tags.get("shop")
     if amenity == "cafe":
         return "ca_phe"
@@ -57,7 +78,7 @@ def place_name(tags):
     return raw.strip()[:MAX_NAME]
 
 
-def parse_elements(data):
+def parse_elements(data, layer="main"):
     """Từ phản hồi Overpass ra danh sách [id, tên, nhóm, vĩ độ, kinh độ], bỏ phần tử thiếu tên, nhóm hoặc tọa độ."""
     elements = data.get("elements") if isinstance(data, dict) else None
     if not isinstance(elements, list):
@@ -67,7 +88,7 @@ def parse_elements(data):
         if not isinstance(e, dict) or not isinstance(e.get("tags"), dict):
             continue
         tags = e["tags"]
-        name, cat = place_name(tags), category_of(tags)
+        name, cat = place_name(tags), category_of(tags, layer)
         if not name or cat is None:
             continue
         center = e.get("center") if isinstance(e.get("center"), dict) else {}
@@ -82,8 +103,15 @@ def parse_elements(data):
     return out
 
 
-def tile_query(s, w, n, e):
+def tile_query(s, w, n, e, layer="main"):
     box = f"({s:.5f},{w:.5f},{n:.5f},{e:.5f})"
+    if layer == "landmarks":
+        return (
+            "[out:json][timeout:90];\n(\n"
+            f'  nwr["amenity"~"^({"|".join(sorted(LANDMARK_AMENITY))})$"]["name"]{box};\n'
+            f'  nwr["leisure"~"^({"|".join(sorted(LANDMARK_LEISURE))})$"]["name"]{box};\n'
+            ");\nout center;"
+        )
     return (
         "[out:json][timeout:90];\n(\n"
         f'  nwr["amenity"~"^(restaurant|cafe|fast_food|bar|pub|food_court|ice_cream)$"]["name"]{box};\n'
@@ -156,7 +184,7 @@ class TileFailed(RuntimeError):
 OVERLOAD_CODES = (429, 502, 503, 504)
 
 
-def fetch_tile(pool, query, timeout, retries, post=post_overpass, sleep=time.sleep, log=print):
+def fetch_tile(pool, query, timeout, retries, post=post_overpass, sleep=time.sleep, log=print, layer="main"):
     """Thử lần lượt các máy chủ còn dùng được, mỗi máy chủ tối đa `retries` lần, nghỉ dài dần giữa các lần."""
     last, split_ok = None, False
     for endpoint in pool.active():
@@ -167,10 +195,11 @@ def fetch_tile(pool, query, timeout, retries, post=post_overpass, sleep=time.sle
                 data = post(endpoint, query, per_try)
                 if isinstance(data, dict) and isinstance(data.get("remark"), str) and "runtime error" in data["remark"].lower():
                     raise RuntimeError(data["remark"])
-                places = parse_elements(data)
+                places = parse_elements(data, layer)
                 pool.success(endpoint)
                 return places
             except urllib.error.HTTPError as exc:
+                # Máy chủ có phản hồi. 5xx và 429 là quá tải; mã khác (ví dụ 400) thì thử lại cũng vô ích.
                 last = exc
                 log(f"    lỗi ({host}, lần {attempt + 1}/{retries}): HTTP {exc.code}")
                 if exc.code not in OVERLOAD_CODES:
@@ -178,11 +207,13 @@ def fetch_tile(pool, query, timeout, retries, post=post_overpass, sleep=time.sle
                 split_ok = True
                 sleep(min(8 * (attempt + 1), 30))
             except TimeoutError as exc:
+                # Hết thời gian chờ ĐỌC: máy chủ nhận yêu cầu nhưng trả lời quá chậm (truy vấn nặng).
                 last = exc
                 split_ok = True
                 log(f"    lỗi ({host}, lần {attempt + 1}/{retries}): quá thời gian chờ phản hồi")
                 sleep(min(5 * (attempt + 1), 20))
             except (urllib.error.URLError, OSError) as exc:
+                # Không kết nối được (kể cả hết thời gian khi kết nối).
                 last = exc
                 pool.network_failure(endpoint)
                 log(f"    lỗi ({host}, lần {attempt + 1}/{retries}): không kết nối được ({exc})")
@@ -192,7 +223,7 @@ def fetch_tile(pool, query, timeout, retries, post=post_overpass, sleep=time.sle
                 sleep(min(5 * (attempt + 1), 20))
             except (ValueError, RuntimeError) as exc:
                 last = exc
-                split_ok = True  
+                split_ok = True  # truy vấn chạy quá lâu trên máy chủ hoặc phản hồi hỏng: chia nhỏ ô
                 log(f"    lỗi ({host}, lần {attempt + 1}/{retries}): {exc}")
                 sleep(min(5 * (attempt + 1), 20))
     raise TileFailed(f"Mọi máy chủ đều lỗi: {last}", split_ok)
@@ -210,7 +241,7 @@ def tile_cache_path(cache_dir, tile):
 
 
 def fetch_tile_adaptive(tile, pool, cache_dir, timeout, retries, pause, max_depth, depth=0,
-                        post=post_overpass, sleep=time.sleep, log=print):
+                        post=post_overpass, sleep=time.sleep, log=print, layer="main"):
     """Tải một ô; nếu máy chủ quá tải thì chia làm 4 ô nhỏ hơn rồi tải từng ô (tối đa max_depth lần chia).
     Trả về (danh sách địa điểm, danh sách ô cuối cùng vẫn không tải được). Kết quả từng ô được lưu để chạy lại thì tiếp tục."""
     path = tile_cache_path(cache_dir, tile)
@@ -220,11 +251,12 @@ def fetch_tile_adaptive(tile, pool, cache_dir, timeout, retries, pause, max_dept
             cached = json.load(f)
         if isinstance(cached, list):
             return cached, []
-        split_marker = True
+        split_marker = True  # lần trước ô này đã phải chia nhỏ: đi thẳng xuống các ô con
 
     if not split_marker:
         try:
-            got = fetch_tile(pool, tile_query(*tile), timeout, retries, post=post, sleep=sleep, log=log)
+            got = fetch_tile(pool, tile_query(*tile, layer=layer), timeout, retries, post=post, sleep=sleep,
+                             log=log, layer=layer)
         except TileFailed as exc:
             if not exc.split_ok or depth >= max_depth:
                 return [], [tile]
@@ -241,7 +273,7 @@ def fetch_tile_adaptive(tile, pool, cache_dir, timeout, retries, pause, max_dept
     places, failed = [], []
     for sub in split_tile(tile):
         got, bad = fetch_tile_adaptive(sub, pool, cache_dir, timeout, retries, pause, max_depth,
-                                       depth + 1, post=post, sleep=sleep, log=log)
+                                       depth + 1, post=post, sleep=sleep, log=log, layer=layer)
         places.extend(got)
         failed.extend(bad)
     return places, failed
@@ -252,7 +284,8 @@ def round_center(center):
 
 
 def build_seed(center, radius_km, tile_deg, endpoints, cache_dir, timeout=100, retries=2,
-               pause=2.0, max_depth=3, post=post_overpass, sleep=time.sleep, log=print, now=time.time):
+               pause=2.0, max_depth=3, post=post_overpass, sleep=time.sleep, log=print, now=time.time,
+               layer="main"):
     tiles = tiles_in_circle(center, radius_km * 1000.0, tile_deg)
     log(f"{len(tiles)} ô, mỗi ô {tile_deg}° (~{tile_deg * 111:.1f} km); ô nặng sẽ tự chia nhỏ")
     os.makedirs(cache_dir, exist_ok=True)
@@ -260,7 +293,7 @@ def build_seed(center, radius_km, tile_deg, endpoints, cache_dir, timeout=100, r
     places, failed = {}, []
     for k, tile in enumerate(tiles, 1):
         got, bad = fetch_tile_adaptive(tile, pool, cache_dir, timeout, retries, pause, max_depth,
-                                       post=post, sleep=sleep, log=log)
+                                       post=post, sleep=sleep, log=log, layer=layer)
         status = f"{len(got)} địa điểm" + (f", {len(bad)} ô con CHƯA TẢI ĐƯỢC" if bad else "")
         log(f"[{k}/{len(tiles)}] {tile[0]:.3f},{tile[1]:.3f}: {status}")
         failed.extend(bad)
@@ -271,6 +304,8 @@ def build_seed(center, radius_km, tile_deg, endpoints, cache_dir, timeout=100, r
             failed.extend(t for t in tiles[k:])
             break
 
+    # Ghi tâm làm tròn tới 0,01° (~1 km) để tệp không lộ vị trí chính xác; thu nhỏ bán kính tương ứng
+    # để vùng ghi trong tệp luôn nằm trọn trong vùng đã tải.
     rc = round_center(center)
     shift = haversine_m(center[0], center[1], rc[0], rc[1])
     seed = {
@@ -282,6 +317,39 @@ def build_seed(center, radius_km, tile_deg, endpoints, cache_dir, timeout=100, r
     return seed, failed
 
 
+# Một địa điểm vừa thuộc lớp "main" vừa thuộc lớp "landmarks" (ví dụ nhà thờ gắn thêm tourism=attraction) giữ nhóm
+# của lớp "main" để vẫn được gợi ý đi chơi. Số nhỏ hơn = ưu tiên hơn.
+PRIORITY = {"main": 0, "landmarks": 1}
+
+
+def layer_of(category):
+    for name, cats in LAYERS.items():
+        if category in cats:
+            return name
+    return None
+
+
+def merge_layers(existing, seed, layer):
+    """Ghép kết quả của `layer` vào tệp đã có: giữ nguyên địa điểm của các lớp khác, thay địa điểm của lớp này.
+    Hai lần chạy phải dùng cùng --center và --radius-km, vì tệp chỉ có một vùng phủ."""
+    if not existing:
+        return seed
+    if existing.get("center") != seed["center"] or existing.get("radius_m") != seed["radius_m"]:
+        raise ValueError(
+            "Tệp đã có được tải với vùng khác (tâm %s, bán kính %s m) so với lần này (tâm %s, bán kính %s m). "
+            "Hãy dùng đúng --center và --radius-km như lần trước, hoặc xóa tệp cũ để tải lại từ đầu."
+            % (existing.get("center"), existing.get("radius_m"), seed["center"], seed["radius_m"])
+        )
+    mine = LAYERS[layer]
+    kept = [p for p in existing.get("places", []) if isinstance(p, list) and len(p) >= 5 and p[2] not in mine]
+    byid = {p[0]: p for p in kept}
+    for p in seed["places"]:
+        old = byid.get(p[0])
+        if old is None or PRIORITY[layer] <= PRIORITY.get(layer_of(old[2]), 0):
+            byid[p[0]] = p
+    return {**seed, "places": sorted(byid.values(), key=lambda p: p[0])}
+
+
 def main(argv=None):
     here = os.path.dirname(os.path.abspath(__file__))
     root = os.path.dirname(here)
@@ -291,7 +359,10 @@ def main(argv=None):
     ap.add_argument("--tile-deg", type=float, default=0.03, help="cạnh mỗi ô (độ); nhỏ hơn = nhẹ hơn cho máy chủ")
     ap.add_argument("--endpoints", default=",".join(DEFAULT_ENDPOINTS), help="các máy chủ Overpass, cách nhau bằng dấu phẩy")
     ap.add_argument("--out", default=os.path.join(root, "assets", "places", "places_seed.json"))
-    ap.add_argument("--cache", default=os.path.join(here, ".places_cache"))
+    ap.add_argument("--layer", choices=sorted(LAYERS), default="main",
+                    help="main: quán ăn, cà phê, tham quan, lưu trú, mua sắm. landmarks: ngân hàng, nhà thờ, trường học... "
+                         "(để đặt tên điểm dừng). Chạy lớp nào cũng giữ nguyên lớp kia trong tệp kết quả.")
+    ap.add_argument("--cache", default=None, help="thư mục lưu tạm (mặc định riêng cho từng lớp)")
     ap.add_argument("--pause", type=float, default=2.0, help="giây nghỉ giữa hai lần gọi")
     ap.add_argument("--split-depth", type=int, default=3, help="số lần tối đa chia nhỏ một ô khi máy chủ quá tải")
     args = ap.parse_args(argv)
@@ -301,16 +372,29 @@ def main(argv=None):
     except ValueError:
         sys.exit('--center phải có dạng "vĩ độ,kinh độ", ví dụ 10.7769,106.7009')
     endpoints = [u.strip() for u in args.endpoints.split(",") if u.strip()]
+    cache = args.cache or os.path.join(here, ".places_cache" if args.layer == "main" else f".places_cache_{args.layer}")
 
     try:
-        seed, failed = build_seed((lat, lon), args.radius_km, args.tile_deg, endpoints, args.cache,
-                                  pause=args.pause, max_depth=args.split_depth)
+        seed, failed = build_seed((lat, lon), args.radius_km, args.tile_deg, endpoints, cache,
+                                  pause=args.pause, max_depth=args.split_depth, layer=args.layer)
     except KeyboardInterrupt:
         sys.exit("\nĐã dừng. Các ô đã tải xong được lưu lại; chạy lại đúng lệnh này để tiếp tục.")
     if not seed["places"]:
         sys.exit("Không tải được địa điểm nào. Kiểm tra mạng của máy tính (thử mở https://overpass-api.de/api/status).")
     if failed:
         print(f"\nCẢNH BÁO: {len(failed)} ô chưa tải được. Chạy lại cùng lệnh sau ít phút để tải nốt các ô này.")
+
+    existing = None
+    if os.path.exists(args.out):
+        try:
+            with open(args.out, encoding="utf-8") as f:
+                existing = json.load(f)
+        except (OSError, ValueError):
+            existing = None
+    try:
+        seed = merge_layers(existing, seed, args.layer)
+    except ValueError as exc:
+        sys.exit(f"\n{exc}")
 
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:

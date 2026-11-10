@@ -98,7 +98,19 @@ void main() {
 
   group('selectPlacesToShow', () {
     final LatLng center = north(0);
+    test('nơi thuộc nhóm "khác" (ngân hàng, trường học...) không được vẽ', () {
+      final List<PlaceDistance> r = selectPlacesToShow(
+        places: <PlaceDistance>[
+          place('a', 100, category: NoteCategory.cafe),
+          place('b', 50, category: NoteCategory.other),
+        ],
+        center: center,
+        radiusM: 500,
+        notePositions: const <LatLng>[],
+      );
 
+      expect(ids(r), <String>['a']);
+    });
     test('chỉ giữ địa điểm trong bán kính, gần nhất trước', () {
       final List<PlaceDistance> r = selectPlacesToShow(
         places: <PlaceDistance>[
@@ -271,7 +283,26 @@ void main() {
     }
 
     const RadiusFilterState on = RadiusFilterState(enabled: true);
+    testWidgets(
+      'hiện ghi công OpenStreetMap khi có địa điểm, ẩn khi chỉ hiện ghi chú',
+      (WidgetTester tester) async {
+        await pump(tester, state: on, notes: 1, places: 1);
+        expect(
+          find.byKey(const ValueKey<String>('radius_osm_credit')),
+          findsOneWidget,
+        );
 
+        await pump(
+          tester,
+          state: const RadiusFilterState(enabled: true, showPlaces: false),
+          notes: 1,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('radius_osm_credit')),
+          findsNothing,
+        );
+      },
+    );
     testWidgets('tắt: có công tắc, không có chip và thanh trượt', (
       WidgetTester tester,
     ) async {

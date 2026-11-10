@@ -48,6 +48,65 @@ class Parse(unittest.TestCase):
             fp.parse_elements({"remark": "x"})
 
 
+class Landmarks(unittest.TestCase):
+    def test_landmarks_layer_maps_to_khac_and_ignores_the_main_categories(self):
+        data = {"elements": [
+            el("node", 1, {"amenity": "bank", "name": "Sacombank"}),
+            el("node", 2, {"amenity": "place_of_worship", "name": "Nhà thờ"}),
+            el("node", 3, {"leisure": "park", "name": "Công viên"}),
+            el("node", 4, {"amenity": "cafe", "name": "Cà phê"}),
+        ]}
+        self.assertEqual([(p[1], p[2]) for p in fp.parse_elements(data, "landmarks")],
+                         [("Sacombank", "khac"), ("Nhà thờ", "khac"), ("Công viên", "khac")])
+        self.assertEqual([p[1] for p in fp.parse_elements(data, "main")], ["Cà phê"])
+
+    def test_query_for_each_layer_asks_for_its_own_tags(self):
+        q = fp.tile_query(10.0, 106.0, 10.03, 106.03, layer="landmarks")
+        self.assertIn("place_of_worship", q)
+        self.assertIn("bank", q)
+        self.assertNotIn("restaurant", q)
+        self.assertIn("restaurant", fp.tile_query(10.0, 106.0, 10.03, 106.03))
+        self.assertNotIn("place_of_worship", fp.tile_query(10.0, 106.0, 10.03, 106.03))
+
+    def test_layers_do_not_overlap(self):
+        self.assertFalse(fp.LAYERS["main"] & fp.LAYERS["landmarks"])
+
+
+class Merge(unittest.TestCase):
+    HEAD = {"v": 1, "center": [10.85, 106.64], "radius_m": 9000}
+
+    def seed(self, places, v=2):
+        return {**self.HEAD, "v": v, "places": places}
+
+    def test_without_existing_file_returns_the_new_seed(self):
+        s = self.seed([["node/1", "A", "khac", 10.0, 106.0]])
+        self.assertEqual(fp.merge_layers(None, s, "landmarks"), s)
+
+    def test_running_one_layer_keeps_the_other_layer(self):
+        existing = {**self.HEAD, "places": [["node/1", "Cà phê", "ca_phe", 10.0, 106.0], ["node/2", "Cũ", "khac", 10.0, 106.0]]}
+        new = self.seed([["node/3", "Sacombank", "khac", 10.0, 106.0]])
+        merged = fp.merge_layers(existing, new, "landmarks")
+        self.assertEqual([p[0] for p in merged["places"]], ["node/1", "node/3"])  # lớp main giữ, lớp landmarks được thay
+        self.assertEqual(merged["v"], 2)
+
+    def test_landmarks_run_does_not_turn_a_main_place_into_khac(self):
+        existing = {**self.HEAD, "places": [["way/9", "Nhà thờ", "tham_quan", 10.0, 106.0]]}
+        new = self.seed([["way/9", "Nhà thờ", "khac", 10.0, 106.0], ["node/3", "Sacombank", "khac", 10.0, 106.0]])
+        merged = fp.merge_layers(existing, new, "landmarks")
+        self.assertEqual({p[0]: p[2] for p in merged["places"]}, {"way/9": "tham_quan", "node/3": "khac"})
+
+    def test_main_run_restores_the_main_category_of_a_shared_place(self):
+        existing = {**self.HEAD, "places": [["way/9", "Nhà thờ", "khac", 10.0, 106.0]]}  # lỗi của bản script cũ
+        new = self.seed([["way/9", "Nhà thờ", "tham_quan", 10.0, 106.0]])
+        merged = fp.merge_layers(existing, new, "main")
+        self.assertEqual([p[2] for p in merged["places"]], ["tham_quan"])
+
+    def test_header_mismatch_is_rejected(self):
+        existing = {"v": 1, "center": [10.77, 106.7], "radius_m": 9000, "places": []}
+        with self.assertRaises(ValueError):
+            fp.merge_layers(existing, self.seed([]), "landmarks")
+
+
 class Tiles(unittest.TestCase):
     def test_tiles_cover_the_circle_and_exclude_far_corners(self):
         c, r = (10.78, 106.7), 10000
@@ -56,6 +115,7 @@ class Tiles(unittest.TestCase):
         for s, w, n, e in tiles:
             nl, no = min(max(c[0], s), n), min(max(c[1], w), e)
             self.assertLessEqual(fp.haversine_m(c[0], c[1], nl, no), r)
+        # điểm bất kỳ trong vòng tròn phải thuộc một ô
         import random
         random.seed(1)
         for _ in range(500):
@@ -113,7 +173,7 @@ class Fetch(unittest.TestCase):
         fp.fetch_tile(pool, "q", 5, 2, post=post, **QUIET)
         calls.clear()
         fp.fetch_tile(pool, "q", 5, 2, post=post, **QUIET)
-        self.assertEqual(calls, ["https://ok/x"]) 
+        self.assertEqual(calls, ["https://ok/x"])  # không chờ lại máy chủ đã hỏng
         self.assertEqual(pool.active(), ["https://ok/x"])
 
     def test_overload_is_retried_and_allows_splitting(self):
@@ -193,7 +253,7 @@ class Adaptive(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             places, failed = self.run_tile(self.heavy_server(calls), d)
         self.assertEqual(failed, [])
-        self.assertEqual(len(places), 4)          
+        self.assertEqual(len(places), 4)           # 4 ô con, mỗi ô 1 địa điểm
         self.assertEqual(calls, [0.03] + [0.015] * 4)
 
     def test_rerun_resumes_from_split_marker_without_asking_the_big_tile_again(self):
@@ -203,7 +263,7 @@ class Adaptive(unittest.TestCase):
             calls.clear()
             places, failed = self.run_tile(self.heavy_server(calls), d)
         self.assertEqual((len(places), failed), (4, []))
-        self.assertEqual(calls, [])               
+        self.assertEqual(calls, [])                # tất cả đã có trong bộ nhớ tạm
 
     def test_rerun_retries_only_the_failed_sub_tiles(self):
         bad_once = {"fail": True}
@@ -226,7 +286,7 @@ class Adaptive(unittest.TestCase):
             places, failed = self.run_tile(post, d, max_depth=1)
         self.assertEqual(failed, [])
         self.assertEqual(len(places), 4)
-        self.assertEqual(len(calls), 1)          
+        self.assertEqual(len(calls), 1)            # chỉ ô con lỗi được tải lại
 
     def test_gives_up_after_max_depth_and_reports_the_leaf_tiles(self):
         def post(e, q, t):
@@ -247,7 +307,7 @@ class Adaptive(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             places, failed = self.run_tile(post, d)
         self.assertEqual((places, failed), ([], [self.TILE]))
-        self.assertLessEqual(len(calls), 2)    
+        self.assertLessEqual(len(calls), 2)        # không đẻ ra hàng chục yêu cầu vô ích
 
 
 class Build(unittest.TestCase):
@@ -263,7 +323,7 @@ class Build(unittest.TestCase):
         self.assertEqual(seed["radius_m"], int(4000 - shift))
         self.assertLess(seed["radius_m"], 4000)
         self.assertEqual((seed["v"], failed), (1234567, []))
-        self.assertEqual([p[0] for p in seed["places"]], ["node/1"])  
+        self.assertEqual([p[0] for p in seed["places"]], ["node/1"])  # trùng giữa các ô được gộp
 
     def test_resume_does_not_download_cached_tiles_again(self):
         with tempfile.TemporaryDirectory() as d:
@@ -287,7 +347,7 @@ class Build(unittest.TestCase):
             self.assertEqual(os.listdir(d), [])
         self.assertEqual(seed["places"], [])
         self.assertTrue(failed)
-        self.assertEqual(len(calls), 2)           
+        self.assertEqual(len(calls), 2)            # hai lần thử ở ô đầu tiên rồi dừng, không thử từng ô một
 
     def test_output_is_valid_json_with_the_columns_the_app_reads(self):
         with tempfile.TemporaryDirectory() as d:
