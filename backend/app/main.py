@@ -6,14 +6,15 @@ from typing import Annotated, Literal
 import asyncio
 import httpx
 from dotenv import load_dotenv
-from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .config import get_settings
 from .db import create_pool
 from .diary import parse_diary
 from .picks import parse_picks
-from .routers import auth, notes, sync
+from .routers import auth, notes, places, sync
+from .routers.places import store_ai_notes
 from .security import require_user_or_app_key
 
 load_dotenv()
@@ -163,7 +164,7 @@ async def health() -> dict[str, str]:
     response_model=RecommendOut,
     dependencies=[Depends(require_user_or_app_key)],
 )
-async def recommend(body: RecommendIn) -> RecommendOut:
+async def recommend(body: RecommendIn, request: Request) -> RecommendOut:
     api_key = os.getenv("GEMINI_API_KEY", "")
     if not api_key:
         raise HTTPException(503, "Máy chủ chưa được cấu hình khóa AI")
@@ -196,7 +197,14 @@ async def recommend(body: RecommendIn) -> RecommendOut:
             {p.id: p.category for p in body.places},
         )
 
-    return RecommendOut(
+    await store_ai_notes(
+        getattr(request.app.state, "pool", None),
+        place_names={p.id: p.name for p in body.places},
+        picks=picks,
+        time_slot=body.time_slot,
+        model=model,
+    )
+    return RecommendOut(        
         items=[
             PickOut(
                 place_id=p.place_id,
@@ -282,4 +290,5 @@ async def diary(body: DiaryIn) -> DiaryOut:
 v1.include_router(auth.router)
 v1.include_router(sync.router)
 v1.include_router(notes.router)
+v1.include_router(places.router)
 app.include_router(v1)
