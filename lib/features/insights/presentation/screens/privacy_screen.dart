@@ -1,10 +1,16 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/di/injection_container.dart';
+import '../../../places/data/place_event_uploader.dart';
+import '../../../places/domain/place_event_logger.dart';
+
 Future<void> openPrivacy(BuildContext context) {
-  return Navigator.of(context)
-      .push(MaterialPageRoute<void>(builder: (_) => const PrivacyScreen()));
+  return Navigator.of(context).push(
+    MaterialPageRoute<void>(builder: (_) => const PrivacyScreen()),
+  );
 }
 
+/// Nói rõ dữ liệu nào ở lại trên máy, dữ liệu nào rời khỏi máy và đi đâu; và cho người dùng kiểm soát lịch sử.
 class PrivacyScreen extends StatelessWidget {
   const PrivacyScreen({super.key});
 
@@ -26,6 +32,10 @@ class PrivacyScreen extends StatelessWidget {
             'theo nhóm. Không gửi tọa độ. Đi qua máy chủ Diago tới Google Gemini.',
         'Tóm tắt chuyến bằng AI: giờ, thời lượng, phương tiện, quãng đường và tên điểm dừng. '
             'Không gửi tọa độ. Chỉ gửi khi bạn bấm "Viết tóm tắt chuyến đi".',
+        'Hoạt động quanh địa điểm (xem, mở, lưu, chỉ đường) và câu bạn tìm kiếm: gửi tới máy chủ Diago kèm '
+            'tài khoản của bạn để gợi ý hợp sở thích hơn. Chỉ gửi mã địa điểm và thời điểm, không gửi vị trí của bạn. '
+            'Có thể tắt phần câu tìm kiếm và xóa toàn bộ ở mục "Lịch sử sử dụng" bên dưới.',
+        'Ảnh địa điểm: tải trực tiếp từ Wikimedia Commons, nên Wikimedia thấy địa chỉ IP của bạn.',
         'Chỉ đường: tọa độ điểm đi và điểm đến, gửi tới máy chủ định tuyến công cộng của OpenStreetMap (OSRM).',
         'Bản đồ nền: các ô bản đồ tải từ MapTiler, nên nhà cung cấp thấy khu vực bạn xem.',
         'Ngoài vùng địa điểm đã tải sẵn: app hỏi Overpass (OpenStreetMap) quanh vị trí đã làm tròn khoảng 100 m.',
@@ -57,8 +67,7 @@ class PrivacyScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
-          for (final (String title, List<String> items)
-              in sections) ...<Widget>[
+          for (final (String title, List<String> items) in sections) ...<Widget>[
             Padding(
               padding: const EdgeInsets.only(top: 12, bottom: 6),
               child: Text(title, style: text.titleMedium),
@@ -78,8 +87,96 @@ class PrivacyScreen extends StatelessWidget {
                 ),
               ),
           ],
+          const HistoryControls(),
         ],
       ),
+    );
+  }
+}
+
+/// Công tắc lưu nội dung câu tìm kiếm và nút xóa lịch sử. Chỉ hiện khi các dịch vụ đã được đăng ký
+/// (không hiện trong test giao diện đơn lẻ).
+class HistoryControls extends StatefulWidget {
+  const HistoryControls({super.key});
+
+  @override
+  State<HistoryControls> createState() => _HistoryControlsState();
+}
+
+class _HistoryControlsState extends State<HistoryControls> {
+  bool? _upload;
+
+  bool get _available =>
+      sl.isRegistered<PlaceEventSettings>() && sl.isRegistered<PlaceEventUploader>();
+
+  Future<void> _setUpload(bool value) async {
+    await sl<PlaceEventSettings>().setUploadSearchText(value);
+    if (mounted) setState(() => _upload = value);
+  }
+
+  Future<void> _clear() async {
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('Xóa lịch sử?'),
+        content: const Text(
+          'Xóa các địa điểm bạn đã xem, lưu, chỉ đường và các câu đã tìm, cả trên máy chủ lẫn dữ liệu đang chờ gửi trên máy. '
+          'Ghi chú và hành trình của bạn không bị xóa.',
+        ),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
+          FilledButton(
+            key: const ValueKey<String>('confirm_clear_history'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Xóa'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final result = await sl<PlaceEventUploader>().clearHistory();
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(result.fold(
+          (f) => 'Đã xóa dữ liệu trên máy. Chưa xóa được trên máy chủ (${f.message}); hãy thử lại khi có mạng.',
+          (_) => 'Đã xóa lịch sử.',
+        )),
+      ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_available) return const SizedBox.shrink();
+    final TextTheme text = Theme.of(context).textTheme;
+    final bool upload = _upload ?? sl<PlaceEventSettings>().uploadSearchText;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.only(top: 20, bottom: 6),
+          child: Text('Lịch sử sử dụng', style: text.titleMedium),
+        ),
+        SwitchListTile(
+          key: const ValueKey<String>('privacy_upload_search'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Lưu nội dung câu tìm kiếm trên máy chủ'),
+          subtitle: const Text(
+            'Dùng để gợi ý đúng sở thích của bạn. Tắt thì câu tìm không được lưu hay gửi đi.',
+          ),
+          value: upload,
+          onChanged: _setUpload,
+        ),
+        ListTile(
+          key: const ValueKey<String>('privacy_clear_history'),
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.delete_outline),
+          title: const Text('Xóa lịch sử tìm kiếm và hoạt động'),
+          subtitle: const Text('Xóa dữ liệu đã gửi lên máy chủ và dữ liệu đang chờ gửi trên máy.'),
+          onTap: _clear,
+        ),
+      ],
     );
   }
 }

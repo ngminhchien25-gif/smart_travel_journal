@@ -13,6 +13,7 @@ from .config import get_settings
 from .db import create_pool
 from .diary import parse_diary
 from .picks import parse_picks
+from .search_intent import INTENT_PROMPT, parse_intent
 from .routers import auth, notes, places, sync
 from .routers.places import store_ai_notes
 from .security import require_user_or_app_key
@@ -287,6 +288,58 @@ async def diary(body: DiaryIn) -> DiaryOut:
             "AI không viết được tóm tắt hợp lệ",
         )
     return DiaryOut(title=result.title, summary=result.summary)
+
+class SearchIntentIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(min_length=2, max_length=200)
+
+
+class SearchIntentOut(BaseModel):
+    categories: list[Category]
+    keywords: list[str]
+    quality: bool
+    summary: str
+
+
+@app.post(
+    "/ai/search-intent",
+    response_model=SearchIntentOut,
+    dependencies=[Depends(require_user_or_app_key)],
+)
+@v1.post(
+    "/ai/search-intent",
+    response_model=SearchIntentOut,
+    dependencies=[Depends(require_user_or_app_key)],
+)
+async def search_intent(body: SearchIntentIn) -> SearchIntentOut:
+    query = " ".join(body.query.split())
+    if len(query) < 2:
+        raise HTTPException(422, "Câu tìm quá ngắn")
+    api_key = os.getenv("GEMINI_API_KEY", "")
+    if not api_key:
+        raise HTTPException(503, "Máy chủ chưa được cấu hình khóa AI")
+    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    payload = {
+        "systemInstruction": {"parts": [{"text": INTENT_PROMPT}]},
+        "contents": [
+            {"role": "user", "parts": [{"text": json.dumps({"query": query}, ensure_ascii=False)}]}
+        ],
+        "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 512},
+    }
+    headers = {"x-goog-api-key": api_key, "content-type": "application/json"}
+
+    async with httpx.AsyncClient(timeout=GEMINI_TIMEOUT_S) as client:
+        intent = await _gemini_json(
+            client, GEMINI_URL.format(model=model), headers, payload, parse_intent,
+            "AI không hiểu được câu tìm",
+        )
+    return SearchIntentOut(
+        categories=list(intent.categories),
+        keywords=list(intent.keywords),
+        quality=intent.quality,
+        summary=intent.summary,
+    )
 v1.include_router(auth.router)
 v1.include_router(sync.router)
 v1.include_router(notes.router)

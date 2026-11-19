@@ -34,6 +34,7 @@ import '../../../places/domain/entities/place.dart';
 import '../../../places/domain/repositories/place_repository.dart';
 import '../../../places/presentation/widgets/ai_suggestion_sheet.dart';
 import '../../../places/presentation/widgets/place_detail_sheet.dart';
+import '../../../places/presentation/widgets/place_search_view.dart';
 import '../../../sync/presentation/widgets/sync_status_bar.dart';
 import '../../domain/entities/geo_position.dart';
 import '../../domain/radius_filter.dart';
@@ -565,6 +566,17 @@ class _MapScreenState extends State<MapScreen> {
                   ),
                   const SizedBox(height: 12),
                   if (userLatLng != null) ...<Widget>[
+                    FloatingActionButton.small(
+                      heroTag: 'search_places',
+                      tooltip: 'Tìm địa điểm',
+                      onPressed: () => showPlaceSearchSheet(
+                        context,
+                        origin: userLatLng,
+                        onSelectPlace: _showPlace,
+                      ),
+                      child: const Icon(Icons.search),
+                    ),
+                    const SizedBox(height: 12),
                     FloatingActionButton.small(
                       heroTag: 'recommend',
                       tooltip: 'Gợi ý quanh đây',

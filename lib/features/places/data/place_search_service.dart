@@ -3,18 +3,23 @@ import 'package:latlong2/latlong.dart';
 import '../../notes/domain/entities/note_category.dart';
 import '../domain/place_search_index.dart';
 import 'datasources/place_local_data_source.dart';
+import 'models/place_model.dart';
 
 /// Dựng chỉ mục tìm kiếm từ địa điểm đã lưu trên máy (gồm cả dữ liệu tải sẵn) rồi tìm trên đó.
-/// Chỉ mục dựng lúc cần dùng lần đầu; gọi [rebuild] sau khi dữ liệu tải sẵn vừa được nạp xong.
+/// Chỉ mục tự dựng lại khi số địa điểm đã lưu thay đổi (ví dụ dữ liệu tải sẵn vừa nạp xong); gọi [rebuild] khi
+/// nội dung đổi mà số lượng không đổi.
 class PlaceSearchService {
   PlaceSearchService(this._local);
 
   final PlaceLocalDataSource _local;
   PlaceSearchIndex? _index;
 
-  PlaceSearchIndex _ensure() => _index ??= PlaceSearchIndex(
-        _local.all().map((m) => m.toEntity()),
-      );
+  PlaceSearchIndex _ensure() {
+    final List<PlaceModel> models = _local.all();
+    final PlaceSearchIndex? current = _index;
+    if (current != null && current.size == models.length) return current;
+    return _index = PlaceSearchIndex(models.map((PlaceModel m) => m.toEntity()));
+  }
 
   void rebuild() => _index = null;
 

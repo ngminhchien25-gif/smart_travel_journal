@@ -7,7 +7,6 @@ import 'package:smart_travel_journal/features/places/data/place_search_service.d
 
 class FakeLocal implements PlaceLocalDataSource {
   final Map<String, PlaceModel> places = <String, PlaceModel>{};
-  int reads = 0;
 
   @override
   Future<void> upsertAll(List<PlaceModel> p) async {
@@ -17,10 +16,7 @@ class FakeLocal implements PlaceLocalDataSource {
   }
 
   @override
-  List<PlaceModel> all() {
-    reads++;
-    return places.values.toList();
-  }
+  List<PlaceModel> all() => places.values.toList();
 
   @override
   int? areaFetchedAtMs(String key) => null;
@@ -51,19 +47,25 @@ void main() {
     expect(hits.single.distanceM, closeTo(0, 1));
   });
 
-  test('chỉ mục dựng một lần, dựng lại khi được yêu cầu', () {
+  test('số địa điểm đã lưu đổi (dữ liệu tải sẵn vừa nạp xong): chỉ mục tự dựng lại', () {
     final PlaceSearchService s = PlaceSearchService(local);
-    s.search('ca phe');
-    s.search('nha tho');
-    expect(local.reads, 1);
+    expect(s.search('san vuon'), isEmpty);
 
     local.places['node/3'] = pm('node/3', 'Cà phê Sân Vườn', 'ca_phe');
-    expect(s.search('san vuon'), isEmpty); // chỉ mục cũ chưa biết địa điểm mới
+
+    expect(s.search('san vuon').single.place.id, 'node/3');
+  });
+
+  test('nội dung đổi mà số lượng không đổi: cần rebuild để thấy', () {
+    final PlaceSearchService s = PlaceSearchService(local);
+    expect(s.search('quan moi'), isEmpty);
+
+    local.places['node/1'] = pm('node/1', 'Quán Mới', 'ca_phe');
+    expect(s.search('quan moi'), isEmpty); // chỉ mục cũ
 
     s.rebuild();
 
-    expect(s.search('san vuon').single.place.id, 'node/3');
-    expect(local.reads, 2);
+    expect(s.search('quan moi').single.place.id, 'node/1');
   });
 
   test('kích thước chỉ mục bằng số địa điểm đã lưu', () {

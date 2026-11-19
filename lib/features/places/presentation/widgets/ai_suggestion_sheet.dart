@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../../domain/entities/ai_suggestion.dart';
 import '../cubit/ai_places_cubit.dart';
+import '../place_tracking.dart';
 import 'ai_places_view.dart';
 
 Future<void> showAiSuggestionSheet(
@@ -19,33 +20,35 @@ Future<void> showAiSuggestionSheet(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (BuildContext ctx) => SizedBox(
-      height: MediaQuery.of(ctx).size.height * 0.75,
-      child: Column(
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'Gợi ý AI quanh đây',
-                style: Theme.of(ctx).textTheme.titleLarge,
+    builder: (BuildContext ctx) => withPlacePhotos(
+      SizedBox(
+        height: MediaQuery.of(ctx).size.height * 0.75,
+        child: Column(
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Gợi ý AI quanh đây',
+                  style: Theme.of(ctx).textTheme.titleLarge,
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'Dữ liệu địa điểm © OpenStreetMap contributors',
-                style: Theme.of(ctx).textTheme.bodySmall,
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Dữ liệu địa điểm © OpenStreetMap contributors',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
               ),
             ),
-          ),
-          Expanded(child: AiPlacesView(onSelectPlace: onSelectPlace)),
-        ],
+            Expanded(child: AiPlacesView(onSelectPlace: onSelectPlace)),
+          ],
+        ),
       ),
     ),
   );

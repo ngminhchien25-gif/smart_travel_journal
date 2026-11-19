@@ -8,10 +8,13 @@ import '../../../notes/presentation/cubit/notes_cubit.dart';
 import '../../../notes/presentation/note_category_style.dart';
 import '../../../recommendation/presentation/recommendation_text.dart';
 import '../../domain/entities/ai_suggestion.dart';
+import '../../domain/entities/place_event.dart';
 import '../ai_note_params.dart';
 import '../ai_places_summary.dart';
 import '../cubit/ai_places_cubit.dart';
 import '../cubit/ai_places_state.dart';
+import '../place_tracking.dart';
+import 'place_photo_view.dart';
 
 class AiPlacesView extends StatefulWidget {
   const AiPlacesView({super.key, required this.onSelectPlace});
@@ -23,9 +26,15 @@ class AiPlacesView extends StatefulWidget {
 }
 
 class _AiPlacesViewState extends State<AiPlacesView> {
+  /// Số địa điểm đầu danh sách được xin ảnh. Ảnh đã tìm được thì lưu ở máy chủ nên các lần sau không tốn công.
+  static const int _photoLookups = 20;
+
   final Set<String> _saved = <String>{};
 
   NoteCategory? _category;
+
+  /// Danh sách (theo mã địa điểm) đã được ghi lượt xem và xin ảnh, để không làm lại mỗi lần dựng giao diện.
+  String _seenSignature = '';
 
   Future<void> _save(AiSuggestion s) async {
     final NotesCubit notes = context.read<NotesCubit>();
@@ -33,10 +42,29 @@ class _AiPlacesViewState extends State<AiPlacesView> {
 
     final String? error = await notes.create(noteParamsFromSuggestion(s));
     if (!mounted) return;
-    if (error == null) setState(() => _saved.add(s.place.id));
+    if (error == null) {
+      setState(() => _saved.add(s.place.id));
+      trackPlace(s.place.id, PlaceEventType.save);
+    }
     messenger.showSnackBar(SnackBar(
       content: Text(error ?? 'Đã lưu "${s.place.name}" thành ghi chú'),
     ));
+  }
+
+  /// Khi một danh sách kết quả mới hiện ra: ghi lượt xem cho từng địa điểm (bộ ghi tự bỏ lượt lặp lại trong
+  /// 10 phút) và xin ảnh cho các địa điểm đầu danh sách.
+  void _onResultsShown(List<AiSuggestion> items) {
+    final List<String> ids = <String>[for (final AiSuggestion i in items) i.place.id];
+    final String signature = ids.join(',');
+    if (signature == _seenSignature) return;
+    _seenSignature = signature;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      requestPlacePhotos(ids.take(_photoLookups));
+      for (final String id in ids) {
+        trackPlace(id, PlaceEventType.impression);
+      }
+    });
   }
 
   @override
@@ -166,6 +194,7 @@ class _AiPlacesViewState extends State<AiPlacesView> {
             ),
           );
         }
+        _onResultsShown(s.items);
         return _buildResults(context, s);
     }
   }
@@ -275,6 +304,7 @@ class _AiPlacesViewState extends State<AiPlacesView> {
     return Card(
       key: ValueKey<String>('ai_place_${item.place.id}'),
       child: InkWell(
+        // Chạm vào thẻ mở chi tiết địa điểm; lượt mở được ghi ở chính màn chi tiết.
         onTap: () {
           Navigator.of(context).pop();
           widget.onSelectPlace(item);
@@ -286,7 +316,14 @@ class _AiPlacesViewState extends State<AiPlacesView> {
             children: <Widget>[
               Row(
                 children: <Widget>[
-                  Icon(item.place.category.icon, color: item.place.category.color),
+                  // Có ảnh thì ảnh thay biểu tượng; chưa có thì giữ biểu tượng như trước.
+                  PlacePhotoView(
+                    placeId: item.place.id,
+                    size: 52,
+                    radius: 8,
+                    wrapFallback: false,
+                    fallback: Icon(item.place.category.icon, color: item.place.category.color),
+                  ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
@@ -324,7 +361,10 @@ class _AiPlacesViewState extends State<AiPlacesView> {
                     key: ValueKey<String>('ai_route_${item.place.id}'),
                     destination: item.place.position,
                     name: item.place.name,
-                    onRouteRequested: () => Navigator.of(context).pop(),
+                    onRouteRequested: () {
+                      trackPlace(item.place.id, PlaceEventType.directions);
+                      Navigator.of(context).pop();
+                    },
                     onViewOnMap: () {
                       Navigator.of(context).pop();
                       widget.onSelectPlace(item);

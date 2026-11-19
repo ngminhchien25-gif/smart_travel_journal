@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:get_it/get_it.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
+import '../../features/places/events_injection.dart';
 import '../../features/directions/directions_injection.dart';
 import '../../features/auth/auth_injection.dart';
 import '../../features/journey/journey_injection.dart';
@@ -48,6 +49,7 @@ Future<void> configureDependencies() async {
   await initInsights(sl);
   await initRecommendation(sl);
   await initPlaces(sl);
+  await initPlaceEvents(sl);
   await initSync(sl);
   await initAuth(sl);
   initDirections(sl);
