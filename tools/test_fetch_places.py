@@ -357,5 +357,127 @@ class Build(unittest.TestCase):
         self.assertEqual(json.loads(text)["places"][0], ["node/7", "Cà phê", "ca_phe", 10.0, 106.0])
 
 
+class Links(unittest.TestCase):
+    HEAD = {"center": [10.85, 106.64], "radius_m": 9000}
+
+    def seed(self, places, v=3):
+        return {**self.HEAD, "v": v, "places": places}
+
+    def test_query_asks_for_photo_tags_and_excludes_boundaries(self):
+        q = fp.tile_query(10.0, 106.0, 10.03, 106.03, layer="links")
+        self.assertIn('["wikidata"]["name"]', q)
+        self.assertIn('["wikimedia_commons"]["name"]', q)
+        self.assertEqual(q.count('[!"boundary"][!"admin_level"]'), 2)
+        self.assertIn("out center;", q)
+        self.assertNotIn("restaurant", q)
+
+    def test_parse_links_keeps_only_valid_tags(self):
+        data = {"elements": [
+            el("node", 1, {"name": "A", "amenity": "cafe", "wikidata": "Q123", "wikimedia_commons": "File:A.jpg"}),
+            el("node", 2, {"name": "B", "amenity": "cafe", "wikidata": "Q9; DROP", "wikimedia_commons": "http://x"}),
+            el("node", 3, {"name": "C", "amenity": "cafe", "wikidata": "q5", "wikimedia_commons": "Category:C photos"}),
+            el("node", 4, {"name": "D", "amenity": "cafe", "wikidata": " Q77 "}),
+            el("node", 5, {"name": "E", "amenity": "cafe"}),
+        ]}
+        got = {p[0]: p[5] for p in fp.parse_links(data)}
+        self.assertEqual(got, {"node/1": {"wd": "Q123", "cm": "File:A.jpg"},
+                               "node/3": {"cm": "Category:C photos"},
+                               "node/4": {"wd": "Q77"}})
+
+    def test_parse_links_skips_unnamed_without_coordinates_and_duplicates(self):
+        data = {"elements": [
+            el("node", 1, {"wikidata": "Q1"}),
+            {"type": "node", "id": 2, "tags": {"name": "X", "wikidata": "Q2"}},
+            el("node", 3, {"name": "Y", "wikidata": "Q3"}),
+            el("node", 3, {"name": "Y2", "wikidata": "Q3"}),
+            el("way", 4, {"name": "Z", "wikidata": "Q4"}, 10.5, 106.5, center=True),
+        ]}
+        out = fp.parse_links(data)
+        self.assertEqual([(p[0], p[1], p[3], p[4]) for p in out],
+                         [("node/3", "Y", 10.0, 106.0), ("way/4", "Z", 10.5, 106.5)])
+        with self.assertRaises(ValueError):
+            fp.parse_links({"remark": "x"})
+
+    def test_parse_links_categories(self):
+        def cat(tags):
+            return fp.parse_links({"elements": [el("node", 1, {"name": "N", "wikidata": "Q1", **tags})]})[0][2]
+        self.assertEqual(cat({"amenity": "cafe"}), "ca_phe")                       # nhóm của lớp main
+        self.assertEqual(cat({"amenity": "place_of_worship"}), "khac")             # nhóm của lớp landmarks
+        self.assertEqual(cat({"amenity": "place_of_worship", "tourism": "attraction"}), "tham_quan")  # main thắng
+        self.assertEqual(cat({"historic": "monument"}), "tham_quan")
+        self.assertEqual(cat({"historic": "ruins"}), "tham_quan")
+        self.assertEqual(cat({"tourism": "viewpoint"}), "tham_quan")
+        self.assertIsNone(cat({"historic": "wayside_shrine"}))
+        self.assertIsNone(cat({"highway": "residential"}))
+
+    def test_merge_attaches_tags_without_touching_name_category_or_position(self):
+        existing = {**self.HEAD, "v": 1, "places": [["node/1", "Quán Cà Phê Mười", "ca_phe", 10.78, 106.7],
+                                                    ["node/2", "Đã có thẻ", "tham_quan", 10.0, 106.0, {"wd": "Q1"}]]}
+        links = self.seed([["node/1", "Tên khác", "khac", 10.9, 106.9, {"wd": "Q5", "cm": "File:A.jpg"}],
+                           ["node/2", "Đã có thẻ", "tham_quan", 10.0, 106.0, {"cm": "File:B.jpg"}]])
+        merged = fp.merge_links(existing, links)
+        by_id = {p[0]: p for p in merged["places"]}
+        self.assertEqual(by_id["node/1"], ["node/1", "Quán Cà Phê Mười", "ca_phe", 10.78, 106.7,
+                                           {"wd": "Q5", "cm": "File:A.jpg"}])
+        self.assertEqual(by_id["node/2"][5], {"wd": "Q1", "cm": "File:B.jpg"})   # gộp, không mất thẻ cũ
+        self.assertEqual(merged["v"], 3)
+
+    def test_merge_adds_new_places_with_a_category_and_drops_the_rest(self):
+        existing = {**self.HEAD, "v": 1, "places": [["node/1", "Cũ", "ca_phe", 10.0, 106.0]]}
+        links = self.seed([["way/9", "Tượng đài", "tham_quan", 10.1, 106.1, {"wd": "Q9"}],
+                           ["way/10", "Cái gì đó", None, 10.2, 106.2, {"wd": "Q10"}]])
+        merged = fp.merge_links(existing, links)
+        self.assertEqual([p[0] for p in merged["places"]], ["node/1", "way/9"])
+        self.assertEqual(merged["places"][1], ["way/9", "Tượng đài", "tham_quan", 10.1, 106.1, {"wd": "Q9"}])
+        self.assertEqual(len(merged["places"][0]), 5)   # địa điểm không có thẻ giữ nguyên 5 cột
+
+    def test_merge_without_an_existing_file_adds_only_places_with_a_category(self):
+        links = self.seed([["way/9", "A", "tham_quan", 10.1, 106.1, {"wd": "Q9"}], ["way/10", "B", None, 10.2, 106.2, {"wd": "Q10"}]])
+        self.assertEqual([p[0] for p in fp.merge_links(None, links)["places"]], ["way/9"])
+
+    def test_merge_rejects_a_different_area(self):
+        existing = {"v": 1, "center": [10.77, 106.7], "radius_m": 9000, "places": []}
+        with self.assertRaises(ValueError) as ctx:
+            fp.merge_links(existing, self.seed([]))
+        self.assertIn("--center", str(ctx.exception))
+
+    def test_rerunning_main_or_landmarks_keeps_the_photo_tags(self):
+        existing = {**self.HEAD, "v": 1, "places": [["node/1", "Cà phê", "ca_phe", 10.0, 106.0, {"wd": "Q5"}],
+                                                    ["node/2", "Nhà thờ", "khac", 10.0, 106.0, {"cm": "File:N.jpg"}]]}
+        main_run = self.seed([["node/1", "Cà phê mới tên", "ca_phe", 10.0, 106.0]])
+        merged = fp.merge_layers(existing, main_run, "main")
+        by_id = {p[0]: p for p in merged["places"]}
+        self.assertEqual(by_id["node/1"][1:], ["Cà phê mới tên", "ca_phe", 10.0, 106.0, {"wd": "Q5"}])
+        self.assertEqual(by_id["node/2"][5], {"cm": "File:N.jpg"})
+        landmarks_run = self.seed([["node/2", "Nhà thờ", "khac", 10.0, 106.0]])
+        merged = fp.merge_layers(existing, landmarks_run, "landmarks")
+        self.assertEqual({p[0]: p for p in merged["places"]}["node/2"][5], {"cm": "File:N.jpg"})
+
+    def test_count_links(self):
+        seed = self.seed([["a", "A", "ca_phe", 1, 1, {"wd": "Q1", "cm": "File:A.jpg"}], ["b", "B", "ca_phe", 1, 1, {"wd": "Q2"}],
+                          ["c", "C", "ca_phe", 1, 1]])
+        self.assertEqual(fp.count_links(seed), (2, 1))
+
+    def test_full_layer_run_with_a_fake_server(self):
+        def post(endpoint, query, timeout):
+            self.assertIn('["wikidata"]', query)
+            return {"elements": [
+                el("node", 1, {"name": "Quán A", "amenity": "cafe", "wikidata": "Q1"}),
+                el("way", 2, {"name": "Đài tưởng niệm", "historic": "memorial", "wikimedia_commons": "File:D.jpg"}, 10.0, 106.0, center=True),
+                el("node", 3, {"name": "Không nhóm", "wikidata": "Q3"}),
+            ]}
+
+        with tempfile.TemporaryDirectory() as d:
+            seed, failed = fp.build_seed((10.8535, 106.6400), 4, 0.03, ["https://a/x"], d, post=post,
+                                         now=lambda: 99, pause=0, retries=1, layer="links", **QUIET)
+        self.assertEqual(failed, [])
+        existing = {"v": 1, "center": seed["center"], "radius_m": seed["radius_m"],
+                    "places": [["node/1", "Quán A", "ca_phe", 10.0, 106.0]]}
+        merged = fp.merge_links(existing, seed)
+        self.assertEqual({p[0]: (p[2], p[5]) for p in merged["places"]},
+                         {"node/1": ("ca_phe", {"wd": "Q1"}), "way/2": ("tham_quan", {"cm": "File:D.jpg"})})
+        self.assertEqual(fp.count_links(merged), (1, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

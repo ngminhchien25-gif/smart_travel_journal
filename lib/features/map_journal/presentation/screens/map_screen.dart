@@ -35,6 +35,7 @@ import '../../../places/domain/repositories/place_repository.dart';
 import '../../../places/presentation/widgets/ai_suggestion_sheet.dart';
 import '../../../places/presentation/widgets/place_detail_sheet.dart';
 import '../../../places/presentation/widgets/place_search_view.dart';
+import '../../../places/presentation/place_tracking.dart';
 import '../../../sync/presentation/widgets/sync_status_bar.dart';
 import '../../domain/entities/geo_position.dart';
 import '../../domain/radius_filter.dart';
@@ -223,6 +224,7 @@ class _MapScreenState extends State<MapScreen> {
           final GeoPosition? pos = s.position;
           if (pos == null) return;
           _center = LatLng(pos.latitude, pos.longitude);
+          prefetchNearbyPlacePhotos(_center!);
           _syncPlaces();
         },
         child: BlocConsumer<LocationCubit, LocationState>(

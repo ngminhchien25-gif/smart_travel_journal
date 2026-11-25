@@ -1,6 +1,7 @@
 import 'package:latlong2/latlong.dart';
 
 import '../../notes/domain/entities/note_category.dart';
+import '../domain/entities/place.dart';
 import '../domain/place_search_index.dart';
 import 'datasources/place_local_data_source.dart';
 import 'models/place_model.dart';
@@ -24,6 +25,9 @@ class PlaceSearchService {
   void rebuild() => _index = null;
 
   int get size => _ensure().size;
+
+  /// Mọi địa điểm đã lưu (dùng cho tìm theo ý định).
+  List<Place> get allPlaces => _ensure().places.toList(growable: false);
 
   List<SearchHit> search(
     String query, {

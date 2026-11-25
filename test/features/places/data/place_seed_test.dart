@@ -110,6 +110,30 @@ void main() {
       expect(d.places.first.fetchedAtMs, 1000);
     });
 
+    test('cột thứ 6 (thẻ ảnh wd/cm do lớp links thêm) được bỏ qua, không làm mất địa điểm', () {
+      final SeedData d = parseSeed(
+        seed(
+          places: <Object?>[
+            <Object?>['node/1', 'Quán A', 'ca_phe', 10.78, 106.7],
+            <Object?>[
+              'way/2',
+              'Nhà thờ',
+              'tham_quan',
+              10.781,
+              106.701,
+              <String, Object?>{'wd': 'Q123', 'cm': 'File:A.jpg'},
+            ],
+          ],
+        ),
+        0,
+      );
+
+      expect(ids(d), <String>['node/1', 'way/2']);
+      expect(d.skipped, 0);
+      expect(d.places.last.name, 'Nhà thờ');
+      expect(d.places.last.categoryId, 'tham_quan');
+    });
+
     test('bỏ các mục sai và đếm: trùng id, tên rỗng, nhóm lạ, tọa độ sai, thiếu cột, không phải danh sách', () {
       final SeedData d = parseSeed(
         seed(

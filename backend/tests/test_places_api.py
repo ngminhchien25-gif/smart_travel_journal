@@ -3,6 +3,7 @@
 Cần cơ sở dữ liệu thử có PostGIS: đặt TEST_DATABASE_URL (ví dụ postgresql://user:pass@localhost:5432/diago_test).
 Mỗi test tạo một schema riêng rồi xóa đi, không đụng tới dữ liệu thật trong schema public.
 """
+import asyncio
 import json
 import os
 import types
@@ -348,28 +349,57 @@ async def test_unknown_place_has_no_photo_and_is_not_pending(world):
     assert res.json() == {"photos": {"node/404": None}, "pending": [], "enabled": True}
 
 
-async def test_photo_is_resolved_in_background_then_served_from_cache(world):
+async def test_fast_lookup_returns_the_photo_in_the_first_response_then_serves_from_cache(world):
     provider = Provider(lambda u, p: commons_reply(commons_page("File:Notre Dame.jpg")))
     async with client(make_app(world.pool, world.uid, provider)) as c:
         first = await c.post("/api/v1/places/photos", json={"ids": ["way/2"]})
         calls_after_first = len(provider.calls)
         second = await c.post("/api/v1/places/photos", json={"ids": ["way/2"]})
-    assert first.json()["photos"]["way/2"] is None and first.json()["pending"] == ["way/2"]
-    photo = second.json()["photos"]["way/2"]
+    photo = first.json()["photos"]["way/2"]
     assert photo["thumb_url"].startswith("https://upload.wikimedia.org/")
     assert photo["attribution"] == "Ảnh: Nguyễn A · CC BY-SA 4.0 · Wikimedia Commons"
     assert photo["method"] == "commons_tag"
-    assert second.json()["pending"] == []
+    assert first.json()["pending"] == []
+    assert second.json()["photos"]["way/2"] == photo and second.json()["pending"] == []
     assert len(provider.calls) == calls_after_first  # lần hai không gọi Wikimedia nữa
     assert provider.calls[0][1]["titles"] == "File:Notre Dame.jpg"
+    assert not places._inflight
+
+
+class SlowProvider(Provider):
+    """Nhà cung cấp trả lời chậm: mô phỏng Wikimedia đang chậm."""
+
+    def __init__(self, handler, delay=0.3):
+        super().__init__(handler)
+        self.delay = delay
+
+    async def __call__(self, url, params):
+        await asyncio.sleep(self.delay)
+        return await super().__call__(url, params)
+
+
+async def test_slow_lookup_is_pending_then_finishes_in_the_background(world, monkeypatch):
+    monkeypatch.setattr(places, "PHOTO_WAIT_S", 0.05)
+    provider = SlowProvider(lambda u, p: commons_reply(commons_page("File:Notre Dame.jpg")))
+    async with client(make_app(world.pool, world.uid, provider)) as c:
+        first = await c.post("/api/v1/places/photos", json={"ids": ["way/2"]})
+        assert first.json()["photos"]["way/2"] is None and first.json()["pending"] == ["way/2"]
+        await asyncio.gather(*places._tasks)
+        calls = len(provider.calls)
+        second = await c.post("/api/v1/places/photos", json={"ids": ["way/2"]})
+    assert second.json()["photos"]["way/2"]["method"] == "commons_tag"
+    assert second.json()["pending"] == []
+    assert len(provider.calls) == calls
+    assert not places._inflight
 
 
 async def test_no_photo_found_is_cached_so_wikimedia_is_not_asked_again(world):
     provider = Provider(lambda u, p: commons_reply())  # không có ảnh nào
     async with client(make_app(world.pool, world.uid, provider)) as c:
-        await c.post("/api/v1/places/photos", json={"ids": ["node/1"]})
+        first = await c.post("/api/v1/places/photos", json={"ids": ["node/1"]})
         calls = len(provider.calls)
         again = await c.post("/api/v1/places/photos", json={"ids": ["node/1"]})
+    assert first.json()["photos"]["node/1"] is None and first.json()["pending"] == []  # đã biết là không có ảnh
     assert (await stored_photo(world.pool, "node/1"))["status"] == "none"
     assert again.json()["photos"]["node/1"] is None and again.json()["pending"] == []
     assert len(provider.calls) == calls
@@ -398,17 +428,30 @@ async def test_without_a_user_agent_only_cached_photos_are_served(world):
     assert body["photos"]["node/1"] is None
 
 
-async def test_stale_photo_is_shown_while_it_is_refreshed(world):
+async def test_stale_photo_is_refreshed_within_the_wait_and_the_new_one_is_returned(world):
     async with world.pool.acquire() as c:
         await c.execute("INSERT INTO place_photos (place_id, status, title, thumb_url, page_url, license, author, method, checked_at) "
                         "VALUES ('way/2', 'found', 'old', 'https://u/old.jpg', 'https://p', 'CC0', '', 'wikidata', now() - interval '100 days')")
     provider = Provider(lambda u, p: commons_reply(commons_page("File:Notre Dame.jpg")))
     async with client(make_app(world.pool, world.uid, provider)) as c:
         res = await c.post("/api/v1/places/photos", json={"ids": ["way/2"]})
-    assert res.json()["photos"]["way/2"]["thumb_url"] == "https://u/old.jpg"
+    assert res.json()["photos"]["way/2"]["thumb_url"] == "https://upload.wikimedia.org/thumb/x/500px-x.jpg"
     assert res.json()["pending"] == []
     refreshed = await stored_photo(world.pool, "way/2")
     assert refreshed["checked_at"] > now() - timedelta(minutes=1) and refreshed["method"] == "commons_tag"
+
+
+async def test_stale_photo_is_still_shown_when_the_refresh_is_slow(world, monkeypatch):
+    monkeypatch.setattr(places, "PHOTO_WAIT_S", 0.05)
+    async with world.pool.acquire() as c:
+        await c.execute("INSERT INTO place_photos (place_id, status, title, thumb_url, page_url, license, author, method, checked_at) "
+                        "VALUES ('way/2', 'found', 'old', 'https://u/old.jpg', 'https://p', 'CC0', '', 'wikidata', now() - interval '100 days')")
+    provider = SlowProvider(lambda u, p: commons_reply(commons_page("File:Notre Dame.jpg")))
+    async with client(make_app(world.pool, world.uid, provider)) as c:
+        res = await c.post("/api/v1/places/photos", json={"ids": ["way/2"]})
+        await asyncio.gather(*places._tasks)
+    assert res.json()["photos"]["way/2"]["thumb_url"] == "https://u/old.jpg"  # ảnh cũ vẫn hiện, không phải chờ
+    assert res.json()["pending"] == []
 
 
 async def test_old_negative_result_is_retried_after_two_weeks(world):
@@ -417,7 +460,9 @@ async def test_old_negative_result_is_retried_after_two_weeks(world):
     provider = Provider(lambda u, p: commons_reply())
     async with client(make_app(world.pool, world.uid, provider)) as c:
         res = await c.post("/api/v1/places/photos", json={"ids": ["node/1"]})
-    assert res.json()["pending"] == ["node/1"] and provider.calls
+    assert provider.calls
+    assert res.json()["photos"]["node/1"] is None and res.json()["pending"] == []
+    assert (await stored_photo(world.pool, "node/1"))["checked_at"] > now() - timedelta(minutes=1)
 
 
 async def test_a_place_already_being_resolved_is_not_resolved_twice(world):
@@ -429,6 +474,49 @@ async def test_a_place_already_being_resolved_is_not_resolved_twice(world):
         assert res.json()["pending"] == ["node/1"] and provider.calls == []
     finally:
         places._inflight.discard("node/1")
+
+
+async def test_two_simultaneous_requests_do_not_resolve_the_same_place_twice(world, monkeypatch):
+    monkeypatch.setattr(places, "PHOTO_WAIT_S", 0.05)
+    provider = SlowProvider(lambda u, p: commons_reply(commons_page("File:Notre Dame.jpg")), delay=0.2)
+    app = make_app(world.pool, world.uid, provider)
+    async with client(app) as c:
+        r1, r2 = await asyncio.gather(
+            c.post("/api/v1/places/photos", json={"ids": ["way/2"]}),
+            c.post("/api/v1/places/photos", json={"ids": ["way/2"]}),
+        )
+        await asyncio.gather(*places._tasks)
+    assert len(provider.calls) == 1
+    assert r1.json()["pending"] == ["way/2"] and r2.json()["pending"] == ["way/2"]
+    assert not places._inflight
+
+
+async def test_cached_only_never_calls_wikimedia_and_omits_unchecked_places(world):
+    async with world.pool.acquire() as c:
+        await c.execute("INSERT INTO place_photos (place_id, status, title, thumb_url, page_url, license, author, method, checked_at) "
+                        "VALUES ('way/2', 'found', 'old', 'https://u/old.jpg', 'https://p', 'CC0', '', 'wikidata', now() - interval '100 days')")
+        await c.execute("INSERT INTO place_photos (place_id, status, checked_at) VALUES ('node/1', 'none', now() - interval '40 days')")
+    provider = Provider(lambda u, p: commons_reply(commons_page("File:Notre Dame.jpg")))
+    async with client(make_app(world.pool, world.uid, provider)) as c:
+        res = await c.post("/api/v1/places/photos",
+                           json={"ids": ["way/2", "node/1", "node/3", "node/404"], "cached_only": True})
+    body = res.json()
+    assert provider.calls == [] and not places._tasks and not places._inflight
+    assert set(body["photos"]) == {"way/2", "node/1"}  # node/3 chưa kiểm tra, node/404 lạ: bị bỏ
+    assert body["photos"]["way/2"]["thumb_url"] == "https://u/old.jpg"  # ảnh cũ vẫn được trả
+    assert body["photos"]["node/1"] is None
+    assert body["pending"] == [] and body["enabled"] is True
+    assert await stored_photo(world.pool, "node/3") is None  # không tạo dòng nào
+
+
+async def test_cached_only_works_without_a_user_agent(world):
+    async with world.pool.acquire() as c:
+        await c.execute("INSERT INTO place_photos (place_id, status, title, thumb_url, page_url, license, author, method) "
+                        "VALUES ('node/3', 'found', 't', 'https://u/t.jpg', 'https://p', 'CC0', '', 'wikidata')")
+    async with client(make_app(world.pool, world.uid, None)) as c:
+        res = await c.post("/api/v1/places/photos", json={"ids": ["node/3", "node/1"], "cached_only": True})
+    assert res.json()["enabled"] is False and res.json()["pending"] == []
+    assert list(res.json()["photos"]) == ["node/3"]
 
 
 async def test_duplicate_ids_are_merged_and_too_many_are_rejected(world):

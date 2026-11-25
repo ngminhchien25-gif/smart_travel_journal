@@ -9,13 +9,14 @@ import asyncio
 import json
 import logging
 import uuid
+import weakref
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Literal
 
 import asyncpg
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from ..db import get_conn
@@ -42,9 +43,16 @@ PHOTO_NONE_TTL = timedelta(days=14)
 MAX_PHOTO_IDS = 12
 MAX_INTENT_CHARS = 2000
 PHOTO_WORKERS = 3
+# Thời gian tối đa một yêu cầu chờ ảnh được tìm xong trước khi trả lời (giây). Chưa xong thì để `pending`
+# và tác vụ vẫn chạy tiếp ở nền.
+PHOTO_WAIT_S = 2.5
 
 # Địa điểm đang được tìm ảnh ở nền, để hai yêu cầu cùng lúc không gọi Wikimedia hai lần.
 _inflight: set[str] = set()
+# Giữ tham chiếu tới các tác vụ nền, nếu không asyncio có thể thu gom chúng khi chưa chạy xong.
+_tasks: set[asyncio.Task] = set()
+# Mỗi vòng lặp sự kiện có một semaphore riêng (test tạo vòng lặp mới cho mỗi test).
+_gates: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = weakref.WeakKeyDictionary()
 
 EVENT_SQL = """
 INSERT INTO place_events (id, user_id, place_id, event_type, time_slot, occurred_at)
@@ -210,6 +218,8 @@ class PhotosIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     ids: list[str] = Field(min_length=1, max_length=MAX_PHOTO_IDS)
+    # true: chỉ trả ảnh đã có trong bảng place_photos, không gọi Wikimedia và không tạo tác vụ tìm ảnh.
+    cached_only: bool = False
 
     @field_validator("ids")
     @classmethod
@@ -221,7 +231,7 @@ class PhotosIn(BaseModel):
 
 class PhotosOut(BaseModel):
     photos: dict[str, PhotoOut | None]
-    pending: list[str]  # đang tìm ở nền: máy khách hỏi lại sau vài giây
+    pending: list[str]  # chưa tìm xong trong thời gian chờ: máy khách hỏi lại sau vài giây
     enabled: bool  # false nếu máy chủ chưa cấu hình WIKIMEDIA_USER_AGENT
 
 
@@ -262,62 +272,96 @@ async def _save_photo(pool: asyncpg.Pool, place_id: str, photo: Photo | None) ->
                                photo.page_url, photo.license, photo.author, photo.method)
 
 
-async def resolve_and_cache(pool: asyncpg.Pool, get_json: GetJson, targets: Sequence[dict]) -> None:
-    """Chạy ở nền: tìm ảnh cho từng địa điểm rồi lưu. Lỗi mạng hoặc bị giới hạn thì KHÔNG lưu kết quả
-    "không có ảnh", để lần sau thử lại."""
-    gate = asyncio.Semaphore(PHOTO_WORKERS)
+def _gate() -> asyncio.Semaphore:
+    """Giới hạn PHOTO_WORKERS lần tìm ảnh cùng lúc trên toàn máy chủ (không phụ thuộc số yêu cầu)."""
+    loop = asyncio.get_running_loop()
+    gate = _gates.get(loop)
+    if gate is None:
+        gate = _gates[loop] = asyncio.Semaphore(PHOTO_WORKERS)
+    return gate
 
-    async def one(t: dict) -> None:
-        try:
-            async with gate:
-                photo = await resolve_photo(
-                    get_json, name=t["name"], lat=t["lat"], lon=t["lng"],
-                    wikidata=t["wikidata"], commons=t["commons"],
-                )
-            await _save_photo(pool, t["id"], photo)
-        except (httpx.HTTPError, RateLimited, ValueError, asyncpg.PostgresError) as e:
-            logger.warning("Không tìm được ảnh cho %s: %s", t["id"], type(e).__name__)
-        finally:
-            _inflight.discard(t["id"])
 
-    await asyncio.gather(*(one(t) for t in targets))
+async def resolve_one(pool: asyncpg.Pool, get_json: GetJson, t: dict) -> None:
+    """Tìm ảnh cho một địa điểm rồi lưu. Lỗi mạng hoặc bị giới hạn thì KHÔNG lưu kết quả "không có ảnh",
+    để lần sau thử lại. Không bao giờ ném lỗi (chạy trong tác vụ nền)."""
+    try:
+        async with _gate():
+            photo = await resolve_photo(
+                get_json, name=t["name"], lat=t["lat"], lon=t["lng"],
+                wikidata=t["wikidata"], commons=t["commons"],
+            )
+        await _save_photo(pool, t["id"], photo)
+    except (httpx.HTTPError, RateLimited, ValueError, asyncpg.PostgresError) as e:
+        logger.warning("Không tìm được ảnh cho %s: %s", t["id"], type(e).__name__)
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 - tác vụ nền không được làm sập máy chủ
+        logger.exception("Lỗi không lường trước khi tìm ảnh cho %s", t["id"])
+    finally:
+        _inflight.discard(t["id"])
+
+
+def _start_resolving(pool: asyncpg.Pool, get_json: GetJson, t: dict) -> asyncio.Task:
+    task = asyncio.create_task(resolve_one(pool, get_json, t))
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+    return task
 
 
 @router.post("/photos", response_model=PhotosOut)
 async def post_photos(
     body: PhotosIn,
-    background: BackgroundTasks,
     request: Request,
     _user: uuid.UUID = Depends(current_user_id),
     conn: asyncpg.Connection = Depends(get_conn),
     provider: Annotated[GetJson | None, Depends(photo_provider)] = None,
 ) -> PhotosOut:
-    """Ảnh đã có thì trả ngay. Chưa có thì tìm ở nền (Wikimedia Commons) và báo trong `pending`."""
+    """Ảnh đã có thì trả ngay. Chưa có (hoặc đã cũ) thì tìm ở Wikimedia Commons và chờ tối đa PHOTO_WAIT_S giây
+    để trả luôn; chưa xong thì báo trong `pending` và việc tìm vẫn tiếp tục ở nền.
+
+    `cached_only=true`: chỉ đọc bảng place_photos, không gọi Wikimedia; địa điểm chưa từng được kiểm tra
+    bị bỏ khỏi `photos`."""
     now = datetime.now(timezone.utc)
     ids = list(dict.fromkeys(body.ids))
     known = {r["id"]: r for r in await conn.fetch(PHOTOS_SQL, ids)}
 
+    if body.cached_only:
+        cached: dict[str, PhotoOut | None] = {}
+        for pid in ids:
+            row = known.get(pid)
+            if row is None or row["status"] is None:
+                continue  # không có địa điểm này, hoặc chưa từng tìm ảnh
+            cached[pid] = _photo_out(row) if row["status"] == "found" else None  # cả bản cũ
+        return PhotosOut(photos=cached, pending=[], enabled=provider is not None)
+
     photos: dict[str, PhotoOut | None] = {}
-    pending: list[str] = []
-    targets: list[dict] = []
+    needs_photo: list[str] = []  # chưa có ảnh để hiện và đang cần tìm: nếu chưa xong thì báo pending
+    started: dict[str, asyncio.Task] = {}
     for pid in ids:
         row = known.get(pid)
         if row is None:
             photos[pid] = None
             continue
-        fresh = _fresh(row, now)
         # Ảnh cũ vẫn hiện trong lúc làm mới.
         photos[pid] = _photo_out(row) if row["status"] == "found" else None
-        if fresh or provider is None:
+        if _fresh(row, now) or provider is None:
             continue
         if photos[pid] is None:
-            pending.append(pid)
+            needs_photo.append(pid)
         if pid not in _inflight:
             _inflight.add(pid)
-            targets.append(dict(row))
-    if targets and provider is not None:
-        background.add_task(resolve_and_cache, request.app.state.pool, provider, targets)
-    return PhotosOut(photos=photos, pending=pending, enabled=provider is not None)
+            started[pid] = _start_resolving(request.app.state.pool, provider, dict(row))
+
+    if started:
+        await asyncio.wait(list(started.values()), timeout=PHOTO_WAIT_S)
+        after = datetime.now(timezone.utc)
+        for r in await conn.fetch(PHOTOS_SQL, list(started)):
+            if _fresh(r, after):  # tìm xong trong thời gian chờ: trả kết quả mới
+                photos[r["id"]] = _photo_out(r) if r["status"] == "found" else None
+                if r["id"] in needs_photo:
+                    needs_photo.remove(r["id"])
+
+    return PhotosOut(photos=photos, pending=needs_photo, enabled=provider is not None)
 
 
 # ---------------------------------------------------------------- ghi chú AI

@@ -14,6 +14,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -47,6 +48,14 @@ LAYERS = {
     "landmarks": {"khac"},
 }
 
+# Lớp "links": không thêm loại địa điểm mới mà tải THẺ ảnh của OSM (wikidata, wikimedia_commons) để máy chủ tìm ảnh
+# chính xác. Địa điểm đã có thì chỉ được gắn thẻ; địa điểm chưa có chỉ được thêm khi thuộc một nhóm (xem parse_links).
+LINKS_LAYER = "links"
+HISTORIC_SIGHT = {"monument", "memorial", "castle", "ruins", "archaeological_site", "building"}
+TOURISM_SIGHT = {"attraction", "museum", "gallery", "viewpoint"}
+_QID = re.compile(r"^Q[0-9]+$")
+MAX_COMMONS = 255
+
 MAX_NAME = 120
 USER_AGENT = "Diago-places-seed/1.0 (do an chuyen nganh; tai truoc dia diem mot lan)"
 EARTH_R = 6371000.0
@@ -79,7 +88,10 @@ def place_name(tags):
 
 
 def parse_elements(data, layer="main"):
-    """Từ phản hồi Overpass ra danh sách [id, tên, nhóm, vĩ độ, kinh độ], bỏ phần tử thiếu tên, nhóm hoặc tọa độ."""
+    """Từ phản hồi Overpass ra danh sách [id, tên, nhóm, vĩ độ, kinh độ], bỏ phần tử thiếu tên, nhóm hoặc tọa độ.
+    Lớp "links" trả thêm phần tử thứ 6 (xem parse_links)."""
+    if layer == LINKS_LAYER:
+        return parse_links(data)
     elements = data.get("elements") if isinstance(data, dict) else None
     if not isinstance(elements, list):
         raise ValueError('phản hồi Overpass thiếu "elements"')
@@ -103,8 +115,67 @@ def parse_elements(data, layer="main"):
     return out
 
 
+def link_tags(tags):
+    """Thẻ ảnh hợp lệ của một phần tử OSM: {"wd": "Q123", "cm": "File:X.jpg"} (chỉ các khóa hợp lệ), có thể rỗng."""
+    out = {}
+    wd = tags.get("wikidata")
+    if isinstance(wd, str) and _QID.match(wd.strip()):
+        out["wd"] = wd.strip()
+    cm = tags.get("wikimedia_commons")
+    if isinstance(cm, str):
+        cm = cm.strip()[:MAX_COMMONS]
+        if cm.startswith(("File:", "Category:")):
+            out["cm"] = cm
+    return out
+
+
+def link_category(tags):
+    """Nhóm của địa điểm trong lớp links: theo lớp main, rồi landmarks; không thuộc thì xét historic/tourism
+    (tham_quan); còn lại None (chỉ dùng để gắn thẻ cho địa điểm đã có, không thêm mới)."""
+    cat = category_of(tags, "main") or category_of(tags, "landmarks")
+    if cat is not None:
+        return cat
+    if tags.get("historic") in HISTORIC_SIGHT or tags.get("tourism") in TOURISM_SIGHT:
+        return "tham_quan"
+    return None
+
+
+def parse_links(data):
+    """Từ phản hồi Overpass ra [id, tên, nhóm hoặc None, vĩ độ, kinh độ, {"wd": ..., "cm": ...}].
+    Bỏ phần tử thiếu tên, tọa độ hoặc không có thẻ ảnh hợp lệ nào."""
+    elements = data.get("elements") if isinstance(data, dict) else None
+    if not isinstance(elements, list):
+        raise ValueError('phản hồi Overpass thiếu "elements"')
+    out, seen = [], set()
+    for e in elements:
+        if not isinstance(e, dict) or not isinstance(e.get("tags"), dict):
+            continue
+        tags = e["tags"]
+        name, links = place_name(tags), link_tags(tags)
+        if not name or not links:
+            continue
+        center = e.get("center") if isinstance(e.get("center"), dict) else {}
+        lat, lon = e.get("lat", center.get("lat")), e.get("lon", center.get("lon"))
+        if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+            continue
+        pid = f"{e.get('type')}/{e.get('id')}"
+        if pid in seen:
+            continue
+        seen.add(pid)
+        out.append([pid, name, link_category(tags), round(float(lat), 6), round(float(lon), 6), links])
+    return out
+
+
 def tile_query(s, w, n, e, layer="main"):
     box = f"({s:.5f},{w:.5f},{n:.5f},{e:.5f})"
+    if layer == LINKS_LAYER:
+        # Loại ranh giới hành chính: rất nặng và không cần.
+        return (
+            "[out:json][timeout:90];\n(\n"
+            f'  nwr["wikidata"]["name"][!"boundary"][!"admin_level"]{box};\n'
+            f'  nwr["wikimedia_commons"]["name"][!"boundary"][!"admin_level"]{box};\n'
+            ");\nout center;"
+        )
     if layer == "landmarks":
         return (
             "[out:json][timeout:90];\n(\n"
@@ -329,25 +400,65 @@ def layer_of(category):
     return None
 
 
-def merge_layers(existing, seed, layer):
-    """Ghép kết quả của `layer` vào tệp đã có: giữ nguyên địa điểm của các lớp khác, thay địa điểm của lớp này.
-    Hai lần chạy phải dùng cùng --center và --radius-km, vì tệp chỉ có một vùng phủ."""
-    if not existing:
-        return seed
+def check_same_area(existing, seed):
+    """Hai lần chạy phải dùng cùng --center và --radius-km, vì tệp chỉ có một vùng phủ."""
     if existing.get("center") != seed["center"] or existing.get("radius_m") != seed["radius_m"]:
         raise ValueError(
             "Tệp đã có được tải với vùng khác (tâm %s, bán kính %s m) so với lần này (tâm %s, bán kính %s m). "
             "Hãy dùng đúng --center và --radius-km như lần trước, hoặc xóa tệp cũ để tải lại từ đầu."
             % (existing.get("center"), existing.get("radius_m"), seed["center"], seed["radius_m"])
         )
+
+
+def tags_of(place):
+    """Phần tử thứ 6 (thẻ ảnh) của một địa điểm trong tệp, hoặc {} nếu không có."""
+    return place[5] if len(place) > 5 and isinstance(place[5], dict) else {}
+
+
+def merge_layers(existing, seed, layer):
+    """Ghép kết quả của `layer` vào tệp đã có: giữ nguyên địa điểm của các lớp khác, thay địa điểm của lớp này.
+    Thẻ ảnh (phần tử thứ 6) đã gắn từ lớp links được giữ lại khi địa điểm bị thay."""
+    if not existing:
+        return seed
+    check_same_area(existing, seed)
     mine = LAYERS[layer]
-    kept = [p for p in existing.get("places", []) if isinstance(p, list) and len(p) >= 5 and p[2] not in mine]
+    old_places = [p for p in existing.get("places", []) if isinstance(p, list) and len(p) >= 5]
+    kept = [p for p in old_places if p[2] not in mine]
     byid = {p[0]: p for p in kept}
     for p in seed["places"]:
         old = byid.get(p[0])
         if old is None or PRIORITY[layer] <= PRIORITY.get(layer_of(old[2]), 0):
             byid[p[0]] = p
+    saved = {p[0]: tags_of(p) for p in old_places if tags_of(p)}
+    for pid, p in list(byid.items()):
+        if pid in saved and not tags_of(p):
+            byid[pid] = [*p[:5], saved[pid]]
     return {**seed, "places": sorted(byid.values(), key=lambda p: p[0])}
+
+
+def merge_links(existing, links_seed):
+    """Ghép kết quả lớp links vào tệp đã có:
+    - id đã có: chỉ gắn/gộp thẻ ảnh (phần tử thứ 6), KHÔNG đổi tên, nhóm, tọa độ;
+    - id chưa có và có nhóm: thêm mới (kèm thẻ);
+    - id chưa có và nhóm None: bỏ.
+    Hai lần chạy phải dùng cùng --center và --radius-km."""
+    if not existing:
+        return {**links_seed, "places": sorted((p for p in links_seed["places"] if p[2] is not None), key=lambda p: p[0])}
+    check_same_area(existing, links_seed)
+    byid = {p[0]: p for p in existing.get("places", []) if isinstance(p, list) and len(p) >= 5}
+    for p in links_seed["places"]:
+        old = byid.get(p[0])
+        if old is not None:
+            byid[p[0]] = [*old[:5], {**tags_of(old), **p[5]}]
+        elif p[2] is not None:
+            byid[p[0]] = p
+    return {**links_seed, "places": sorted(byid.values(), key=lambda p: p[0])}
+
+
+def count_links(seed):
+    """(số địa điểm có wd, có cm) trong tệp kết quả."""
+    return (sum(1 for p in seed["places"] if "wd" in tags_of(p)),
+            sum(1 for p in seed["places"] if "cm" in tags_of(p)))
 
 
 def main(argv=None):
@@ -359,9 +470,10 @@ def main(argv=None):
     ap.add_argument("--tile-deg", type=float, default=0.03, help="cạnh mỗi ô (độ); nhỏ hơn = nhẹ hơn cho máy chủ")
     ap.add_argument("--endpoints", default=",".join(DEFAULT_ENDPOINTS), help="các máy chủ Overpass, cách nhau bằng dấu phẩy")
     ap.add_argument("--out", default=os.path.join(root, "assets", "places", "places_seed.json"))
-    ap.add_argument("--layer", choices=sorted(LAYERS), default="main",
+    ap.add_argument("--layer", choices=sorted(LAYERS) + [LINKS_LAYER], default="main",
                     help="main: quán ăn, cà phê, tham quan, lưu trú, mua sắm. landmarks: ngân hàng, nhà thờ, trường học... "
-                         "(để đặt tên điểm dừng). Chạy lớp nào cũng giữ nguyên lớp kia trong tệp kết quả.")
+                         "(để đặt tên điểm dừng). links: thẻ wikidata/wikimedia_commons để tìm ảnh chính xác "
+                         "(gắn vào địa điểm đã có, thêm địa điểm tham quan mới). Chạy lớp nào cũng giữ nguyên các lớp khác.")
     ap.add_argument("--cache", default=None, help="thư mục lưu tạm (mặc định riêng cho từng lớp)")
     ap.add_argument("--pause", type=float, default=2.0, help="giây nghỉ giữa hai lần gọi")
     ap.add_argument("--split-depth", type=int, default=3, help="số lần tối đa chia nhỏ một ô khi máy chủ quá tải")
@@ -392,7 +504,7 @@ def main(argv=None):
         except (OSError, ValueError):
             existing = None
     try:
-        seed = merge_layers(existing, seed, args.layer)
+        seed = merge_links(existing, seed) if args.layer == LINKS_LAYER else merge_layers(existing, seed, args.layer)
     except ValueError as exc:
         sys.exit(f"\n{exc}")
 
@@ -404,6 +516,11 @@ def main(argv=None):
         by_cat[p[2]] = by_cat.get(p[2], 0) + 1
     print(f"\nĐã ghi {len(seed['places'])} địa điểm vào {args.out} ({os.path.getsize(args.out) / 1e6:.2f} MB)")
     print("Theo nhóm:", by_cat)
+    if args.layer == LINKS_LAYER:
+        n_wd, n_cm = count_links(seed)
+        before = len(existing["places"]) if isinstance(existing, dict) and isinstance(existing.get("places"), list) else 0
+        print(f"Thẻ ảnh: {n_wd} địa điểm có wikidata (wd), {n_cm} có wikimedia_commons (cm); "
+              f"thêm mới {len(seed['places']) - before} địa điểm")
     if failed:
         sys.exit(2)
 

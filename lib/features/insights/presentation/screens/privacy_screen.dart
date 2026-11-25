@@ -36,6 +36,8 @@ class PrivacyScreen extends StatelessWidget {
             'tài khoản của bạn để gợi ý hợp sở thích hơn. Chỉ gửi mã địa điểm và thời điểm, không gửi vị trí của bạn. '
             'Có thể tắt phần câu tìm kiếm và xóa toàn bộ ở mục "Lịch sử sử dụng" bên dưới.',
         'Ảnh địa điểm: tải trực tiếp từ Wikimedia Commons, nên Wikimedia thấy địa chỉ IP của bạn.',
+        'Tìm kiếm bằng AI: chỉ khi bạn bấm "Hỏi AI", câu tìm của bạn (không kèm vị trí) được gửi tới máy chủ Diago '
+            'và Google Gemini để hiểu ý định. Việc chọn và xếp hạng địa điểm chạy trên máy bạn.',
         'Chỉ đường: tọa độ điểm đi và điểm đến, gửi tới máy chủ định tuyến công cộng của OpenStreetMap (OSRM).',
         'Bản đồ nền: các ô bản đồ tải từ MapTiler, nên nhà cung cấp thấy khu vực bạn xem.',
         'Ngoài vùng địa điểm đã tải sẵn: app hỏi Overpass (OpenStreetMap) quanh vị trí đã làm tròn khoảng 100 m.',

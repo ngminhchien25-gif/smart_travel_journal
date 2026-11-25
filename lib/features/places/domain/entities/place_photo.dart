@@ -40,7 +40,13 @@ class PlacePhoto extends Equatable {
   }
 
   @override
-  List<Object?> get props => <Object?>[thumbUrl, pageUrl, license, author, attribution];
+  List<Object?> get props => <Object?>[
+    thumbUrl,
+    pageUrl,
+    license,
+    author,
+    attribution,
+  ];
 }
 
 class PlacePhotosResult extends Equatable {
@@ -65,4 +71,10 @@ class PlacePhotosResult extends Equatable {
 
 abstract interface class PlacePhotoSource {
   Future<Either<Failure, PlacePhotosResult>> fetch(List<String> ids);
+}
+
+/// Chỉ lấy những ảnh máy chủ đã có sẵn (đã nạp trước hoặc đã tìm trước đó), không kích hoạt việc tìm ảnh.
+/// Khóa vắng mặt trong kết quả nghĩa là máy chủ chưa kiểm tra địa điểm đó.
+abstract interface class PlacePhotoCacheSource {
+  Future<Either<Failure, PlacePhotosResult>> fetchCached(List<String> ids);
 }

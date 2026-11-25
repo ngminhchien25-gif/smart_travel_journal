@@ -1,6 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fpdart/fpdart.dart';
 import 'package:latlong2/latlong.dart';
+
+import 'package:smart_travel_journal/core/error/failures.dart';
+import 'package:smart_travel_journal/features/places/data/intent_search_service.dart';
+import 'package:smart_travel_journal/features/places/domain/entities/search_intent.dart';
 
 import 'package:smart_travel_journal/features/notes/domain/entities/note_category.dart';
 import 'package:smart_travel_journal/features/places/domain/entities/ai_suggestion.dart';
@@ -22,8 +29,10 @@ final List<SearchHit> twoHits = <SearchHit>[
 ];
 
 class Probe {
+  PlaceAskAiFn? askAi;
   final List<String> searched = <String>[];
   final List<(String, int)> logged = <(String, int)>[];
+  final List<(String, int, SearchIntent)> aiLogged = <(String, int, SearchIntent)>[];
   final List<String> clicked = <String>[];
   final List<AiSuggestion> selected = <AiSuggestion>[];
   List<SearchHit> hits = twoHits;
@@ -48,8 +57,10 @@ Future<void> open(WidgetTester tester, Probe p) async {
                 height: 520,
                 child: PlaceSearchView(
                   search: p.search,
+                  askAi: p.askAi,
                   onSelectPlace: p.selected.add,
                   onSearched: (String q, int n) => p.logged.add((q, n)),
+                  onAiSearched: (String q, int n, SearchIntent i) => p.aiLogged.add((q, n, i)),
                   onResultTap: p.clicked.add,
                 ),
               ),
@@ -225,5 +236,240 @@ void main() {
     expect(p.searched, <String>['nha tho']);
     expect(p.logged, <(String, int)>[('nha tho', 2)]);
     await unmount(tester);
+  });
+
+  // ------------------------------------------------------------------ tìm theo ý định bằng AI
+  group('Hỏi AI', () {
+    final IntentSearchResult aiResult = IntentSearchResult(
+      intent: const SearchIntent(
+        categories: <NoteCategory>{NoteCategory.food},
+        keywords: <String>['pizza'],
+        quality: true,
+        summary: 'Bạn tìm pizza ngon',
+      ),
+      hits: <IntentHit>[
+        IntentHit(place: place('1', 'Pizza House', NoteCategory.food), score: 0.8, distanceM: 400, myRating: 5),
+        IntentHit(place: place('2', 'Quán Cơm', NoteCategory.food), score: 0.5, distanceM: 900),
+      ],
+    );
+    final Finder askChip = find.byKey(const ValueKey<String>('place_search_ask_ai'));
+
+    Future<Either<Failure, IntentSearchResult>> okAi(String q) async =>
+        Right<Failure, IntentSearchResult>(aiResult);
+
+    testWidgets('nút chỉ hiện khi có askAi và câu tìm từ 3 ký tự; có nhắc không gửi vị trí', (WidgetTester tester) async {
+      final Probe none = Probe();
+      await open(tester, none);
+      await type(tester, 'quan an');
+      expect(askChip, findsNothing); // không có askAi
+      await unmount(tester);
+
+      final Probe p = Probe()..askAi = okAi;
+      await open(tester, p);
+      await type(tester, 'ab');
+      expect(askChip, findsNothing);
+      await type(tester, 'quan an');
+      expect(askChip, findsOneWidget);
+      expect(find.byKey(const ValueKey<String>('place_search_ai_privacy')), findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('bấm: hiện đang xử lý, rồi tóm tắt AI hiểu và danh sách xếp hạng', (WidgetTester tester) async {
+      final Completer<Either<Failure, IntentSearchResult>> gate = Completer<Either<Failure, IntentSearchResult>>();
+      final Probe p = Probe()..askAi = (String q) => gate.future;
+      await open(tester, p);
+      await type(tester, 'quan an');
+
+      await tester.tap(askChip);
+      await tester.pump();
+      expect(find.byKey(const ValueKey<String>('place_search_ai_loading')), findsOneWidget);
+
+      gate.complete(Right<Failure, IntentSearchResult>(aiResult));
+      await tester.pump();
+
+      expect(find.text('AI hiểu: Bạn tìm pizza ngon'), findsOneWidget);
+      expect(find.text('Pizza House'), findsOneWidget);
+      expect(find.textContaining('bạn chấm 5★'), findsOneWidget);
+      expect(find.text('Nhà thờ Đức Bà'), findsNothing); // danh sách theo tên được thay
+      expect(askChip, findsNothing);
+      await unmount(tester);
+    });
+
+    testWidgets('lần tìm được ghi MỘT lần kèm ý định, không ghi thêm lần tìm theo tên', (WidgetTester tester) async {
+      final Probe p = Probe()..askAi = okAi;
+      await open(tester, p);
+      await type(tester, 'quan an');
+
+      await tester.tap(askChip);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1600));
+
+      expect(p.logged, isEmpty);
+      expect(p.aiLogged, hasLength(1));
+      expect(p.aiLogged.single.$1, 'quan an');
+      expect(p.aiLogged.single.$2, 2);
+      expect(p.aiLogged.single.$3, aiResult.intent);
+      await unmount(tester);
+    });
+
+    testWidgets('AI lỗi: hiện lỗi và nút thử lại; lần tìm theo tên vẫn được ghi một lần', (WidgetTester tester) async {
+      int calls = 0;
+      final Probe p = Probe()
+        ..askAi = (String q) async => calls++ == 0
+            ? const Left<Failure, IntentSearchResult>(ServerFailure('Dịch vụ AI trả lỗi'))
+            : Right<Failure, IntentSearchResult>(aiResult);
+      await open(tester, p);
+      await type(tester, 'quan an');
+
+      await tester.tap(askChip);
+      await tester.pump();
+
+      expect(find.text('Dịch vụ AI trả lỗi'), findsOneWidget);
+      expect(p.logged, <(String, int)>[('quan an', 2)]);
+      expect(p.aiLogged, isEmpty);
+
+      await tester.tap(askChip); // cùng khóa: nút "Thử lại"
+      await tester.pump();
+
+      expect(find.text('AI hiểu: Bạn tìm pizza ngon'), findsOneWidget);
+      expect(p.aiLogged, hasLength(1));
+      await unmount(tester);
+    });
+
+    testWidgets('"Về kết quả theo tên" quay lại danh sách theo tên', (WidgetTester tester) async {
+      final Probe p = Probe()..askAi = okAi;
+      await open(tester, p);
+      await type(tester, 'quan an');
+      await tester.tap(askChip);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey<String>('place_search_back')));
+      await tester.pump();
+
+      expect(find.text('Nhà thờ Đức Bà'), findsOneWidget);
+      expect(find.text('Pizza House'), findsNothing);
+      expect(askChip, findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('gõ câu khác sau khi có kết quả AI: về danh sách theo tên', (WidgetTester tester) async {
+      final Probe p = Probe()..askAi = okAi;
+      await open(tester, p);
+      await type(tester, 'quan an');
+      await tester.tap(askChip);
+      await tester.pump();
+
+      await type(tester, 'quan cafe');
+
+      expect(find.text('AI hiểu: Bạn tìm pizza ngon'), findsNothing);
+      expect(find.text('Nhà thờ Đức Bà'), findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('kết quả AI về sau khi người dùng đã đổi câu tìm bị bỏ qua', (WidgetTester tester) async {
+      final Completer<Either<Failure, IntentSearchResult>> gate = Completer<Either<Failure, IntentSearchResult>>();
+      final Probe p = Probe()..askAi = (String q) => gate.future;
+      await open(tester, p);
+      await type(tester, 'quan an');
+      await tester.tap(askChip);
+      await tester.pump();
+
+      await type(tester, 'quan cafe');
+      gate.complete(Right<Failure, IntentSearchResult>(aiResult));
+      await tester.pump();
+
+      expect(find.text('AI hiểu: Bạn tìm pizza ngon'), findsNothing);
+      expect(p.aiLogged, isEmpty);
+      await unmount(tester);
+    });
+
+    testWidgets('bấm kết quả AI: chọn địa điểm, lý do nêu điều AI hiểu', (WidgetTester tester) async {
+      final Probe p = Probe()..askAi = okAi;
+      await open(tester, p);
+      await type(tester, 'quan an');
+      await tester.tap(askChip);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey<String>('intent_hit_1')));
+      await tester.pumpAndSettle();
+
+      expect(p.selected.single.place.id, '1');
+      expect(p.selected.single.score, 0);
+      expect(p.selected.single.distanceM, 400);
+      expect(p.selected.single.reason, contains('quan an'));
+      expect(p.selected.single.reason, contains('AI hiểu: Bạn tìm pizza ngon'));
+      expect(p.clicked, <String>['1']);
+      await unmount(tester);
+    });
+
+    testWidgets('muốn nơi chất lượng mà chưa ai chấm điểm: nói rõ chưa có dữ liệu', (WidgetTester tester) async {
+      final IntentSearchResult unrated = IntentSearchResult(
+        intent: aiResult.intent,
+        hits: <IntentHit>[IntentHit(place: place('2', 'Quán Cơm', NoteCategory.food), score: 0.5, distanceM: 900)],
+      );
+      final Probe p = Probe()..askAi = (String q) async => Right<Failure, IntentSearchResult>(unrated);
+      await open(tester, p);
+      await type(tester, 'quan an');
+      await tester.tap(askChip);
+      await tester.pump();
+
+      expect(find.textContaining('Chưa có dữ liệu đánh giá chất lượng'), findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('đã có nơi được chấm điểm: ghi chú chung về cách xếp hạng', (WidgetTester tester) async {
+      final Probe p = Probe()..askAi = okAi;
+      await open(tester, p);
+      await type(tester, 'quan an');
+      await tester.tap(askChip);
+      await tester.pump();
+
+      expect(find.textContaining('Chưa có dữ liệu đánh giá chất lượng'), findsNothing);
+      expect(find.textContaining('chạy trên máy bạn'), findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('AI không có nơi nào phù hợp: báo rõ', (WidgetTester tester) async {
+      final IntentSearchResult none = IntentSearchResult(intent: aiResult.intent, hits: const <IntentHit>[]);
+      final Probe p = Probe()..askAi = (String q) async => Right<Failure, IntentSearchResult>(none);
+      await open(tester, p);
+      await type(tester, 'quan an');
+      await tester.tap(askChip);
+      await tester.pump();
+
+      expect(find.byKey(const ValueKey<String>('place_search_ai_empty')), findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('không có kết quả theo tên: gợi ý bấm Hỏi AI', (WidgetTester tester) async {
+      final Probe p = Probe()
+        ..askAi = okAi
+        ..hits = const <SearchHit>[];
+      await open(tester, p);
+
+      await type(tester, 'dia diem hen ho');
+
+      expect(find.textContaining('Hỏi AI'), findsWidgets);
+      expect(find.byKey(const ValueKey<String>('place_search_empty')), findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('đóng ô khi AI còn đang chạy: vẫn ghi lần tìm theo tên, kết quả về sau bị bỏ', (WidgetTester tester) async {
+      final Completer<Either<Failure, IntentSearchResult>> gate = Completer<Either<Failure, IntentSearchResult>>();
+      final Probe p = Probe()..askAi = (String q) => gate.future;
+      await open(tester, p);
+      await type(tester, 'quan an');
+      await tester.tap(askChip);
+      await tester.pump();
+
+      Navigator.of(tester.element(find.byType(PlaceSearchView))).pop();
+      await tester.pumpAndSettle();
+      gate.complete(Right<Failure, IntentSearchResult>(aiResult));
+      await tester.pump();
+
+      expect(p.logged, <(String, int)>[('quan an', 2)]);
+      expect(p.aiLogged, isEmpty);
+      await unmount(tester);
+    });
   });
 }

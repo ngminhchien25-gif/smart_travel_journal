@@ -78,6 +78,8 @@ class PlaceSearchIndex {
 
   int get size => _entries.length;
 
+  Iterable<Place> get places => _entries.map((_Entry e) => e.place);
+
   int _score(String q, List<String> qTokens, _Entry e) {
     if (e.folded.isEmpty) return 0;
     if (e.folded == q) return 100;

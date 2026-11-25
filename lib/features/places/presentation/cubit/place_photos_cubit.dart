@@ -13,28 +13,41 @@ class PlacePhotosState extends Equatable {
   final Map<String, PlacePhoto?> resolved;
   final bool enabled;
 
-  PlacePhotosState copyWith({Map<String, PlacePhoto?>? resolved, bool? enabled}) =>
-      PlacePhotosState(
-        resolved: resolved ?? this.resolved,
-        enabled: enabled ?? this.enabled,
-      );
+  PlacePhotosState copyWith({
+    Map<String, PlacePhoto?>? resolved,
+    bool? enabled,
+  }) => PlacePhotosState(
+    resolved: resolved ?? this.resolved,
+    enabled: enabled ?? this.enabled,
+  );
 
   @override
   List<Object?> get props => <Object?>[resolved, enabled];
 }
 
-/// Bộ nhớ ảnh địa điểm dùng chung cho cả ứng dụng. Máy chủ chưa có ảnh thì tìm ở nền và báo "đang chờ";
-/// ở đây hỏi lại vài lần cách nhau [retryDelay], hết lượt mà vẫn chưa có thì bỏ, lần mở sau hỏi tiếp.
+/// Bộ nhớ ảnh địa điểm dùng chung cho cả ứng dụng. Máy chủ chờ ngắn để tìm ảnh rồi mới trả lời; chưa xong thì báo
+/// "đang chờ" và ở đây hỏi lại vài lần, lần thứ k chờ `retryDelay * k` (mặc định 1,5 / 3 / 4,5 giây). Hết lượt mà
+/// vẫn chưa có thì bỏ, lần mở sau hỏi tiếp.
+///
+/// [prefetch] tải trước ảnh đã có sẵn trên máy chủ cho các địa điểm quanh người dùng (không kích hoạt tìm ảnh).
 class PlacePhotosCubit extends Cubit<PlacePhotosState> {
   PlacePhotosCubit({
     required PlacePhotoSource source,
+    PlacePhotoCacheSource? cacheSource,
     this.batchSize = 12,
-    this.maxAttempts = 3,
-    this.retryDelay = const Duration(seconds: 4),
-  })  : _source = source,
-        super(const PlacePhotosState());
+    this.maxAttempts = 4,
+    this.retryDelay = const Duration(milliseconds: 1500),
+    Future<void> Function(Duration)? delay,
+  }) : _source = source,
+       _cacheSource = cacheSource,
+       _delay = delay ?? _defaultDelay,
+       super(const PlacePhotosState());
+
+  static Future<void> _defaultDelay(Duration d) => Future<void>.delayed(d);
 
   final PlacePhotoSource _source;
+  final PlacePhotoCacheSource? _cacheSource;
+  final Future<void> Function(Duration) _delay;
   final int batchSize;
   final int maxAttempts;
   final Duration retryDelay;
@@ -57,11 +70,59 @@ class PlacePhotosCubit extends Cubit<PlacePhotosState> {
     }
   }
 
+  /// Tải trước ảnh ĐÃ CÓ trên máy chủ cho các địa điểm chưa biết kết quả. Chỉ đọc bộ nhớ đệm của máy chủ (không làm
+  /// máy chủ gọi Wikimedia), không hỏi lại, bỏ qua mọi lỗi. Địa điểm máy chủ chưa kiểm tra vắng mặt trong câu trả lời
+  /// nên vẫn "chưa biết" và sẽ được [request] xin khi người dùng mở nó.
+  Future<void> prefetch(Iterable<String> ids) async {
+    final PlacePhotoCacheSource? cache = _cacheSource;
+    if (cache == null || isClosed) return;
+    final List<String> want = <String>[
+      for (final String id in ids.toSet())
+        if (!state.resolved.containsKey(id)) id,
+    ];
+    for (int i = 0; i < want.length; i += batchSize) {
+      if (isClosed) return;
+      final List<String> batch = want.sublist(
+        i,
+        i + batchSize > want.length ? want.length : i + batchSize,
+      );
+      final PlacePhotosResult? r = await _fetchCachedOrNull(cache, batch);
+      if (r == null || isClosed) continue;
+      final Map<String, PlacePhoto?> next = Map<String, PlacePhoto?>.of(
+        state.resolved,
+      );
+      bool changed = false;
+      for (final MapEntry<String, PlacePhoto?> e in r.photos.entries) {
+        if (next.containsKey(e.key))
+          continue; // không đè kết quả mới hơn do request() vừa lấy
+        next[e.key] = e.value;
+        changed = true;
+      }
+      if (changed) emit(state.copyWith(resolved: next));
+    }
+  }
+
+  Future<PlacePhotosResult?> _fetchCachedOrNull(
+    PlacePhotoCacheSource cache,
+    List<String> batch,
+  ) async {
+    try {
+      return (await cache.fetchCached(batch))
+          .fold<PlacePhotosResult?>((_) => null, (PlacePhotosResult v) => v);
+    } on Object {
+      return null; // tải trước chỉ là phần phụ
+    }
+  }
+
   Future<void> _fetchWithRetries(List<String> batch) async {
     _inFlight.addAll(batch);
     try {
       List<String> todo = batch;
-      for (int attempt = 1; attempt <= maxAttempts && todo.isNotEmpty; attempt++) {
+      for (
+        int attempt = 1;
+        attempt <= maxAttempts && todo.isNotEmpty;
+        attempt++
+      ) {
         if (isClosed) return;
         final result = await _source.fetch(todo);
         if (isClosed) return;
@@ -70,15 +131,20 @@ class PlacePhotosCubit extends Cubit<PlacePhotosState> {
           (PlacePhotosResult v) => v,
         );
         if (r == null) return; // lỗi mạng: để lần xin sau thử lại
-        final Map<String, PlacePhoto?> next = Map<String, PlacePhoto?>.of(state.resolved);
+        final Map<String, PlacePhoto?> next = Map<String, PlacePhoto?>.of(
+          state.resolved,
+        );
         for (final MapEntry<String, PlacePhoto?> e in r.photos.entries) {
           if (!r.pending.contains(e.key)) next[e.key] = e.value;
         }
         emit(state.copyWith(resolved: next, enabled: r.enabled));
         if (!r.enabled) return;
-        todo = <String>[for (final String id in r.pending) if (!next.containsKey(id)) id];
+        todo = <String>[
+          for (final String id in r.pending)
+            if (!next.containsKey(id)) id,
+        ];
         if (todo.isNotEmpty && attempt < maxAttempts) {
-          await Future<void>.delayed(retryDelay);
+          await _delay(retryDelay * attempt);
         }
       }
     } finally {
