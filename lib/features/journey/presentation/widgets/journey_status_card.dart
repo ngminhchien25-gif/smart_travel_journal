@@ -5,6 +5,7 @@ import '../bloc/journey_bloc.dart';
 import '../bloc/journey_event.dart';
 import '../bloc/journey_state.dart';
 import '../journey_format.dart';
+import 'gps_reliability_guide.dart';
 
 export '../journey_format.dart' show formatDistance;
 
@@ -22,7 +23,12 @@ class JourneyStatusCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return BlocBuilder<JourneyBloc, JourneyState>(
+    // Lần đầu bắt đầu ghi hành trình thì hiện hướng dẫn để máy không ngắt định vị (chỉ một lần, chỉ Android).
+    return BlocListener<JourneyBloc, JourneyState>(
+      listenWhen: (JourneyState p, JourneyState c) =>
+          p.status != JourneyStatus.recording && c.status == JourneyStatus.recording,
+      listener: (BuildContext context, JourneyState _) => maybeShowGpsGuide(context),
+      child: BlocBuilder<JourneyBloc, JourneyState>(
       buildWhen: (JourneyState p, JourneyState c) =>
           p.status != c.status ||
           p.pointCount != c.pointCount ||
@@ -88,6 +94,7 @@ class JourneyStatusCard extends StatelessWidget {
           ),
         );
       },
+    ),
     );
   }
 }

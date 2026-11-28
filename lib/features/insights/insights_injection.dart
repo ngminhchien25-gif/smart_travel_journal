@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:get_it/get_it.dart';
 import 'package:hive/hive.dart';
@@ -8,6 +10,7 @@ import '../notes/domain/entities/note.dart';
 import '../notes/domain/repositories/note_repository.dart';
 import '../places/data/ai_config.dart';
 import '../places/domain/entities/place.dart';
+import '../personalization/domain/visit_recorder.dart';
 import '../places/domain/repositories/place_repository.dart';
 import 'data/ai_trip_narrator_impl.dart';
 import 'data/export_directory.dart';
@@ -26,6 +29,22 @@ import 'domain/trip_exporter.dart';
 import 'domain/trip_narrative.dart';
 import 'presentation/cubit/trip_diary_cubit.dart';
 import 'presentation/cubit/weekly_summary_cubit.dart';
+
+/// Điểm dừng đã gắn một địa điểm OSM thành lượt "ghé" cho cá nhân hóa. Dịch vụ có thể chưa đăng ký (test, hoặc
+/// initPersonalization chưa chạy): khi đó bỏ qua. Không bao giờ ném lỗi.
+void _reportStay(String placeId, DateTime startedAt, Duration stayed) {
+  try {
+    final GetIt locator = GetIt.instance;
+    if (!locator.isRegistered<VisitRecorder>()) return;
+    unawaited(
+      locator<VisitRecorder>()
+          .recordStay(placeId: placeId, startedAt: startedAt, stayed: stayed)
+          .catchError((Object _) => false),
+    );
+  } on Object {
+    // bỏ qua
+  }
+}
 
 Future<void> initInsights(GetIt sl) async {
   final Box<String> archiveBox = await Hive.openBox<String>(
@@ -63,6 +82,7 @@ Future<void> initInsights(GetIt sl) async {
             )).rightOrNull ??
             <PlaceDistance>[])
       NamedPlace(
+        id: d.place.id,
         name: d.place.name,
         position: d.place.position,
         category: d.place.category,
@@ -118,6 +138,7 @@ Future<void> initInsights(GetIt sl) async {
         namer: sl(),
         classifier: ModeClassifier.bundled,
         narrator: sl(),
+        onStayAtPlace: _reportStay,
         narratives: sl(),
       ),
     )

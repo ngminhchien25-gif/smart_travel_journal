@@ -9,6 +9,7 @@ import '../../../../core/utils/either_x.dart';
 import '../../../notes/domain/entities/note.dart';
 import '../../../notes/domain/entities/note_category.dart';
 import '../../../notes/domain/repositories/note_repository.dart';
+import '../../../personalization/domain/preference_model.dart';
 import '../../../recommendation/domain/entities/time_slot.dart';
 import '../../../recommendation/domain/recommendation_engine.dart';
 import '../entities/ai_suggestion.dart';
@@ -53,8 +54,10 @@ class GetAiSuggestions
     this._cache, {
     RecommendationEngine engine = const RecommendationEngine(),
     DateTime Function()? clock,
+    PreferenceModel? Function(List<Note> notes)? preferences,
   }) : _engine = engine,
-       _clock = clock ?? DateTime.now;
+       _clock = clock ?? DateTime.now,
+       _preferences = preferences;
 
   static const double minRadiusM = 100;
   static const double maxRadiusM = 5000;
@@ -73,6 +76,9 @@ class GetAiSuggestions
   final AiSuggestionCache _cache;
   final RecommendationEngine _engine;
   final DateTime Function() _clock;
+
+  /// Dựng hồ sơ sở thích trên máy (ghi chú + lịch sử); tùy chọn. Chỉ mức ưa thích theo nhóm được gửi cho AI.
+  final PreferenceModel? Function(List<Note> notes)? _preferences;
 
   static String cacheKey(LatLng origin, double radiusM, TimeSlot slot) =>
       '${origin.latitude.toStringAsFixed(3)}_'
@@ -132,7 +138,8 @@ class GetAiSuggestions
       AiContext(
         slot: slot,
         hour: now.hour,
-        profile: useProfile ? _engine.categoryAffinity(notes) : null,
+        profile: _personalProfile(notes) ??
+            (useProfile ? _engine.categoryAffinity(notes) : null),
         places: candidates,
         topK: p.topK,
       ),
@@ -187,6 +194,19 @@ class GetAiSuggestions
       for (final PlaceDistance pd in _unsaved(local, notes)) pd.place.id: pd,
     };
     return _join(cached.picks, byId, cached.generatedAt).take(p.topK).toList();
+  }
+
+  /// Mức ưa thích theo nhóm từ hồ sơ cá nhân hóa; null nếu chưa có hồ sơ (khi đó dùng cách cũ).
+  /// Không gửi tên hay mã địa điểm đã ghé.
+  Map<NoteCategory, double>? _personalProfile(List<Note> notes) {
+    try {
+      final PreferenceModel? model = _preferences?.call(notes);
+      if (model == null || model.isEmpty || model is! CategoryProfile) return null;
+      final Map<NoteCategory, double> levels = (model as CategoryProfile).categoryLevels;
+      return levels.isEmpty ? null : levels;
+    } on Object {
+      return null;
+    }
   }
 
   List<PlaceDistance> _unsaved(List<PlaceDistance> places, List<Note> notes) =>

@@ -75,6 +75,7 @@ class IntentHit extends Equatable {
     required this.score,
     this.distanceM,
     this.myRating,
+    this.reasons = const <String>[],
   });
 
   final Place place;
@@ -86,6 +87,9 @@ class IntentHit extends Equatable {
   /// Điểm (1 đến 5) người dùng đã chấm cho một ghi chú ngay tại địa điểm này, nếu có.
   final int? myRating;
 
+  /// Lý do ngắn ("Bạn đã ghé nhiều lần"...). Chỉ có khi do dữ liệu cá nhân hóa thật của người dùng.
+  final List<String> reasons;
+
   @override
-  List<Object?> get props => <Object?>[place, score, distanceM, myRating];
+  List<Object?> get props => <Object?>[place, score, distanceM, myRating, reasons];
 }

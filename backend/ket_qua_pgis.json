@@ -1,0 +1,41 @@
+{
+  "meta": {
+    "n": 100000,
+    "radius_m": 1000,
+    "runs": 30,
+    "postgresql": "PostgreSQL 18.3 on x86_64-windows",
+    "postgis": "3.6"
+  },
+  "results": {
+    "khong_chi_muc": {
+      "median_ms": 198.04,
+      "p95_ms": 334.81,
+      "max_ms": 351.67,
+      "rows_median": 91,
+      "plan_uses_index": false,
+      "plan_first_lines": [
+        "Limit  (cost=738388.43..738388.77 rows=3 width=24) (actual time=176.454..189.769 rows=98.00 loops=1)",
+        "  Buffers: shared hit=2187",
+        "  ->  Gather Merge  (cost=738388.43..738388.77 rows=3 width=24) (actual time=176.452..189.751 rows=98.00 loops=1)",
+        "        Workers Planned: 1",
+        "        Workers Launched: 1",
+        "        Buffers: shared hit=2187"
+      ]
+    },
+    "co_chi_muc_gist": {
+      "median_ms": 4.19,
+      "p95_ms": 4.96,
+      "max_ms": 5.38,
+      "rows_median": 91,
+      "plan_uses_index": true,
+      "plan_first_lines": [
+        "Limit  (cost=4421.96..4421.97 rows=4 width=24) (actual time=1.780..1.805 rows=98.00 loops=1)",
+        "  Buffers: shared hit=318",
+        "  ->  Sort  (cost=4421.96..4421.97 rows=4 width=24) (actual time=1.778..1.791 rows=98.00 loops=1)",
+        "        Sort Key: (st_distance(n.location, '0101000020E6100000762DAA8D8AA45A40B92479AD74432540'::geography, true))",
+        "        Sort Method: quicksort  Memory: 31kB",
+        "        Buffers: shared hit=318"
+      ]
+    }
+  }
+}

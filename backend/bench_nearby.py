@@ -1,10 +1,11 @@
-"""Đo tốc độ truy vấn "ghi chú trong bán kính" của Diago trên PostGIS (chỉ tiêu NFR03).
+r"""Đo tốc độ truy vấn "ghi chú trong bán kính" của Diago trên PostGIS (chỉ tiêu NFR03).
 
 Tạo lược đồ tạm `bench` (KHÔNG đụng vào bảng thật), nạp N điểm ngẫu nhiên quanh TP. Hồ Chí Minh, rồi đo cùng một
 truy vấn (ST_DWithin + ST_Distance + sắp theo khoảng cách + LIMIT 100) trong hai điều kiện: có và không có chỉ mục GiST.
 Mỗi lần đo dùng một tâm ngẫu nhiên; thời gian tính phía máy khách (gồm cả vòng đi về tới cơ sở dữ liệu).
 
-Cách chạy (trong thư mục backend, đã kích hoạt .venv):
+Cách chạy (trong thư mục backend). PHẢI dùng Python của .venv (nơi đã cài asyncpg):
+    .\.venv\Scripts\Activate.ps1          # PowerShell; hoặc gọi thẳng .\.venv\Scripts\python.exe bench_nearby.py ...
     python bench_nearby.py                         # 100.000 ghi chú, bán kính 1 km, 30 lần
     python bench_nearby.py --n 100000 --radius 1000 --runs 30 --out ket_qua_pgis.json
     python bench_nearby.py --dsn postgresql://user:pass@localhost:5432/diago
@@ -20,6 +21,7 @@ import random
 import statistics
 import sys
 import time
+from pathlib import Path
 
 import asyncpg
 
@@ -37,6 +39,62 @@ WHERE n.deleted_at IS NULL
 ORDER BY dist_m
 LIMIT 100
 """
+
+
+DSN_NAMES = ("DATABASE_URL", "POSTGRES_URL", "DB_URL", "DATABASE_DSN")
+
+
+def read_dotenv(path: Path) -> dict[str, str]:
+    """Đọc tệp .env đơn giản: KEY=VALUE, bỏ dòng chú thích, bỏ dấu nháy, chịu được BOM của Windows."""
+    data: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip().removeprefix("export ").strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        data[key] = value
+    return data
+
+
+def resolve_dsn(cli_value: str) -> tuple[str, list[str]]:
+    """Tìm địa chỉ cơ sở dữ liệu theo thứ tự: --dsn, biến môi trường, .env, cấu hình của ứng dụng.
+    Trả về (địa chỉ, danh sách nơi đã tìm) để báo lỗi rõ ràng khi không thấy."""
+    searched = ["--dsn"]
+    if cli_value:
+        return cli_value, searched
+    for name in DSN_NAMES:
+        searched.append(f"biến môi trường {name}")
+        if os.getenv(name):
+            return os.environ[name], searched
+    here = Path(__file__).resolve().parent
+    seen: set[Path] = set()
+    for folder in (Path.cwd(), here, here.parent):
+        env = folder / ".env"
+        if env in seen:
+            continue
+        seen.add(env)
+        searched.append(str(env) + (" (có)" if env.exists() else " (không có)"))
+        if env.exists():
+            data = read_dotenv(env)
+            for name in DSN_NAMES:
+                if data.get(name):
+                    return data[name], searched
+    try:  # cấu hình của ứng dụng (backend/app/config.py)
+        sys.path.insert(0, str(here))
+        from app.config import settings  # type: ignore
+
+        for attr in ("database_url", "DATABASE_URL", "postgres_url", "dsn"):
+            value = getattr(settings, attr, "")
+            if value:
+                return str(value), searched + ["app.config.settings"]
+        searched.append("app.config.settings (không có trường địa chỉ cơ sở dữ liệu)")
+    except Exception as exc:  # noqa: BLE001 - chỉ để báo lỗi, không làm hỏng việc đo
+        searched.append(f"app.config.settings (không nạp được: {type(exc).__name__})")
+    return "", searched
 
 
 def percentile(values: list[float], p: float) -> float:
@@ -105,7 +163,7 @@ async def measure(conn: asyncpg.Connection, centers: list[tuple[float, float]], 
 
 async def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dsn", default=os.getenv("DATABASE_URL", ""), help="mặc định lấy từ biến môi trường DATABASE_URL")
+    ap.add_argument("--dsn", default="", help="địa chỉ cơ sở dữ liệu; bỏ trống thì tự tìm trong biến môi trường, .env, cấu hình ứng dụng")
     ap.add_argument("--n", type=int, default=100_000, help="số ghi chú (mặc định 100000)")
     ap.add_argument("--radius", type=int, default=1000, help="bán kính mét (mặc định 1000)")
     ap.add_argument("--runs", type=int, default=30, help="số lần đo mỗi điều kiện (mặc định 30)")
@@ -113,11 +171,22 @@ async def main() -> int:
     ap.add_argument("--out", default="", help="ghi kết quả JSON ra tệp này")
     ap.add_argument("--keep", action="store_true", help="giữ lại lược đồ bench sau khi đo")
     args = ap.parse_args()
-    if not args.dsn:
-        print("Thiếu --dsn (hoặc biến môi trường DATABASE_URL).", file=sys.stderr)
+    dsn, searched = resolve_dsn(args.dsn)
+    if not dsn:
+        print("Không tìm thấy địa chỉ cơ sở dữ liệu. Đã tìm ở:", file=sys.stderr)
+        for place in searched:
+            print(f"  - {place}", file=sys.stderr)
+        print('Cách xử lý: thêm --dsn "postgresql://người_dùng:mật_khẩu@localhost:5432/tên_csdl"', file=sys.stderr)
         return 2
-
-    conn = await asyncpg.connect(args.dsn)
+    # asyncpg chỉ nhận "postgresql://", không nhận "postgresql+asyncpg://" của SQLAlchemy
+    dsn = dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
+    print(f"Địa chỉ cơ sở dữ liệu lấy từ: {searched[-1]}", flush=True)
+    try:
+        conn = await asyncpg.connect(dsn)
+    except (OSError, asyncpg.PostgresError) as exc:
+        print(f"Không kết nối được cơ sở dữ liệu ({type(exc).__name__}: {exc}).", file=sys.stderr)
+        print("Kiểm tra PostgreSQL đang chạy, địa chỉ/mật khẩu đúng, và tài khoản có quyền CREATE SCHEMA.", file=sys.stderr)
+        return 2
     try:
         version = await conn.fetchval("SELECT version()")
         postgis = (await conn.fetchval("SELECT postgis_version()")).split()[0]

@@ -25,6 +25,7 @@ class PlaceEventLogger {
     String Function()? newId,
     this.flushDelay = const Duration(seconds: 5),
     this.impressionCooldown = const Duration(minutes: 10),
+    this.onLogged,
   })  : _store = store,
         _settings = settings,
         _flush = flush,
@@ -41,23 +42,38 @@ class PlaceEventLogger {
   /// Một địa điểm hiện lại trong danh sách nhiều lần chỉ tính một lượt xem trong khoảng này.
   final Duration impressionCooldown;
 
+  /// Gọi sau khi một sự kiện đã vào hàng đợi (dùng để dựng lịch sử cá nhân hóa trên máy; không đọc lại hàng đợi vì
+  /// nó bị xóa sau khi gửi). Lỗi trong hàm này bị nuốt: không bao giờ làm hỏng việc ghi sự kiện.
+  /// Có thể gán sau khi tạo (dịch vụ cá nhân hóa tự gắn vào lúc khởi động).
+  void Function(PlaceEvent event)? onLogged;
+
   final Map<String, DateTime> _lastImpression = <String, DateTime>{};
   Timer? _timer;
 
-  Future<void> log(String placeId, PlaceEventType type) async {
-    final DateTime now = _clock();
+  /// [at] (tùy chọn): thời điểm thật của sự kiện nếu khác "bây giờ", ví dụ lượt ghé suy ra từ một điểm dừng cũ.
+  Future<void> log(String placeId, PlaceEventType type, {DateTime? at}) async {
+    final DateTime now = at?.toLocal() ?? _clock();
     if (type == PlaceEventType.impression) {
       final DateTime? last = _lastImpression[placeId];
       if (last != null && now.difference(last) < impressionCooldown) return;
       _lastImpression[placeId] = now;
     }
-    await _store.addEvent(PlaceEvent(
+    final PlaceEvent event = PlaceEvent(
       id: _newId(),
       placeId: placeId,
       type: type,
       occurredAt: now.toUtc(),
       timeSlot: timeSlotName(now.hour),
-    ));
+    );
+    await _store.addEvent(event);
+    final void Function(PlaceEvent)? callback = onLogged;
+    if (callback != null) {
+      try {
+        callback(event);
+      } on Object {
+        // bỏ qua
+      }
+    }
     _schedule();
   }
 

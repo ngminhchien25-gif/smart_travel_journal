@@ -21,12 +21,14 @@ class TripDiaryCubit extends Cubit<TripDiaryState> {
     required ModeClassifier classifier,
     TripNarrator? narrator,
     TripNarrativeStore? narratives,
+    void Function(String placeId, DateTime startedAt, Duration stayed)? onStayAtPlace,
   })  : _archive = archive,
         _corrections = corrections,
         _namer = namer,
         _classifier = classifier,
         _narrator = narrator,
         _narratives = narratives,
+        _onStayAtPlace = onStayAtPlace,
         super(const TripDiaryState());
 
   final TripArchive _archive;
@@ -35,6 +37,9 @@ class TripDiaryCubit extends Cubit<TripDiaryState> {
   final ModeClassifier _classifier;
   final TripNarrator? _narrator;
   final TripNarrativeStore? _narratives;
+
+  /// Báo một điểm dừng đã gắn địa điểm OSM (để ghi lượt "ghé"). Điểm dừng chỉ có ghi chú thì không báo.
+  final void Function(String placeId, DateTime startedAt, Duration stayed)? _onStayAtPlace;
 
   String? _journeyId;
 
@@ -75,12 +80,28 @@ class TripDiaryCubit extends Cubit<TripDiaryState> {
     for (final TripSegment s in segments) {
       if (s is! TripStay) continue;
       final NamedPlace? place = await _namer.resolve(s.position);
+      if (place != null) _reportVisit(place, s);
       if (isClosed || _journeyId != journey.id) return;
       if (place != null) {
         emit(state.copyWith(
           places: <int, NamedPlace>{...state.places, s.startMs: place},
         ));
       }
+    }
+  }
+
+  void _reportVisit(NamedPlace place, TripStay stay) {
+    final void Function(String, DateTime, Duration)? callback = _onStayAtPlace;
+    final String? id = place.id;
+    if (callback == null || place.fromNote || id == null) return;
+    try {
+      callback(
+        id,
+        DateTime.fromMillisecondsSinceEpoch(stay.startMs, isUtc: true),
+        stay.duration,
+      );
+    } on Object {
+      // ghi lượt ghé chỉ là phần phụ, không được làm hỏng nhật ký
     }
   }
 

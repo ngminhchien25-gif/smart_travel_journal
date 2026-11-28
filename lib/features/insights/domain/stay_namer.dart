@@ -10,6 +10,7 @@ class NamedPlace extends Equatable {
     required this.position,
     required this.fromNote,
     this.category,
+    this.id,
   });
 
   final String name;
@@ -17,8 +18,11 @@ class NamedPlace extends Equatable {
   final bool fromNote;
   final NoteCategory? category;
 
+  /// Mã địa điểm OSM; null với địa điểm lấy từ ghi chú của người dùng.
+  final String? id;
+
   @override
-  List<Object?> get props => <Object?>[name, position, fromNote, category];
+  List<Object?> get props => <Object?>[name, position, fromNote, category, id];
 }
 class StayNamer {
   StayNamer({

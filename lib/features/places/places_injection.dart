@@ -5,6 +5,8 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:get_it/get_it.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../notes/domain/entities/note.dart';
+import '../personalization/domain/profile_service.dart';
 import 'data/ai_config.dart';
 import 'data/datasources/overpass_data_source.dart';
 import 'data/datasources/place_local_data_source.dart';
@@ -91,7 +93,19 @@ Future<void> initPlaces(GetIt sl) async {
     ..registerLazySingleton<AiSuggestionCache>(
       () => AiSuggestionCacheImpl(boxes.ai),
     )
-    ..registerLazySingleton(() => GetAiSuggestions(sl(), sl(), sl(), sl()))
+    ..registerLazySingleton(
+      () => GetAiSuggestions(
+        sl(),
+        sl(),
+        sl(),
+        sl(),
+        // Hồ sơ sở thích dựng trên máy (ghi chú + lịch sử). Chỉ mức ưa thích theo nhóm được gửi cho AI.
+        // Dịch vụ cá nhân hóa chưa đăng ký thì trả null: gợi ý chạy như cũ.
+        preferences: (List<Note> notes) => sl.isRegistered<ProfileService>()
+            ? sl<ProfileService>().build(notes)
+            : null,
+      ),
+    )
     ..registerFactoryParam<AiPlacesCubit, LatLng, void>(
       (LatLng origin, _) => AiPlacesCubit(
         getAiSuggestions: sl(),

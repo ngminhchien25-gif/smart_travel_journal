@@ -20,6 +20,8 @@ import '../../domain/entities/place.dart';
 import '../../domain/entities/place_event.dart';
 import '../../domain/entities/search_intent.dart';
 import '../../domain/place_search_index.dart';
+import '../../../personalization/domain/preference_model.dart';
+import '../../../personalization/domain/profile_service.dart';
 import '../place_tracking.dart';
 import 'place_photo_view.dart';
 
@@ -36,6 +38,16 @@ List<Note> _notesOf(BuildContext context) {
   }
 }
 
+/// Hồ sơ sở thích dựng trên máy lúc mở ô tìm; null nếu dịch vụ cá nhân hóa chưa đăng ký (xếp hạng như cũ).
+PreferenceModel? _preferencesOf(List<Note> notes) {
+  try {
+    if (!sl.isRegistered<ProfileService>()) return null;
+    return sl<ProfileService>().build(notes);
+  } on Object {
+    return null;
+  }
+}
+
 /// Mở ô tìm địa điểm. Tìm theo tên chạy không cần mạng; bấm "Hỏi AI" để tìm theo ý định ("địa điểm hẹn hò",
 /// "quán ăn ngon"). Chọn một kết quả thì đóng ô và gọi [onSelectPlace].
 Future<void> showPlaceSearchSheet(
@@ -49,6 +61,7 @@ Future<void> showPlaceSearchSheet(
   final IntentSearchService? intentService =
       sl.isRegistered<IntentSearchService>() ? sl<IntentSearchService>() : null;
   final List<Note> notes = _notesOf(context);
+  final PreferenceModel? preferences = _preferencesOf(notes);
 
   return showModalBottomSheet<void>(
     context: context,
@@ -70,11 +83,11 @@ Future<void> showPlaceSearchSheet(
             child: PlaceSearchView(
               search: (String q) => service == null
                   ? const <SearchHit>[]
-                  : service.search(q, near: origin, limit: 30),
+                  : service.search(q, near: origin, limit: 30, preferences: preferences),
               askAi: intentService == null
                   ? null
                   : (String q) =>
-                        intentService.run(q, near: origin, notes: notes),
+                        intentService.run(q, near: origin, notes: notes, preferences: preferences),
               onSelectPlace: onSelectPlace,
               onSearched: (String q, int n) =>
                   trackSearch(query: q, resultCount: n),
@@ -541,6 +554,7 @@ class _PlaceSearchViewState extends State<PlaceSearchView> {
                 if (hit.distanceM != null)
                   'cách ${formatDistance(hit.distanceM!)}',
                 if (hit.myRating != null) 'bạn chấm ${hit.myRating}★',
+              if (hit.reasons.isNotEmpty) hit.reasons.first,
               ].join(' · '),
             ),
             onTap: () => _selectIntent(hit, r.intent),

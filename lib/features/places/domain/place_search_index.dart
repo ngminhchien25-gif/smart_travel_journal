@@ -3,6 +3,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../../../core/geo/geo_utils.dart';
 import '../../notes/domain/entities/note_category.dart';
+import '../../personalization/domain/preference_model.dart';
 import 'entities/place.dart';
 
 Map<int, String> _buildFoldMap() {
@@ -93,11 +94,17 @@ class PlaceSearchIndex {
     return 0;
   }
 
-  static int _compare(SearchHit a, SearchHit b) {
+  static int _compare(SearchHit a, SearchHit b, [PreferenceModel? preferences]) {
     if (a.score != b.score) return b.score.compareTo(a.score);
     final double? da = a.distanceM;
     final double? db = b.distanceM;
     if (da != null && db != null && da != db) return da.compareTo(db);
+    // Cùng mức khớp, cùng khoảng cách: nơi người dùng gần gũi hơn (từ lịch sử) lên trước.
+    if (preferences != null) {
+      final int byAffinity =
+          preferences.placeAffinity(b.place.id).compareTo(preferences.placeAffinity(a.place.id));
+      if (byAffinity != 0) return byAffinity;
+    }
     final int byLength = a.place.name.length.compareTo(b.place.name.length);
     if (byLength != 0) return byLength;
     return a.place.id.compareTo(b.place.id);
@@ -108,6 +115,7 @@ class PlaceSearchIndex {
     LatLng? near,
     Set<NoteCategory>? categories,
     int limit = 20,
+    PreferenceModel? preferences,
   }) {
     final String q = foldVietnamese(query);
     if (q.isEmpty || limit <= 0) return const <SearchHit>[];
@@ -123,7 +131,7 @@ class PlaceSearchIndex {
         distanceM: near == null ? null : haversineM(near, e.place.position),
       ));
     }
-    hits.sort(_compare);
+    hits.sort((SearchHit a, SearchHit b) => _compare(a, b, preferences));
     return hits.length > limit ? hits.sublist(0, limit) : hits;
   }
 }

@@ -37,6 +37,7 @@ class PlaceEventUploader {
     required PlaceEventStore store,
     this.batchSize = 100,
     this.maxSearchesPerFlush = 50,
+    this.onCleared,
   })  : _dio = dio,
         _store = store;
 
@@ -44,6 +45,10 @@ class PlaceEventUploader {
   final PlaceEventStore _store;
   final int batchSize;
   final int maxSearchesPerFlush;
+
+  /// Gọi khi người dùng xóa lịch sử (sau khi hàng đợi trên máy đã xóa): nơi để xóa luôn lịch sử cá nhân hóa trên máy.
+  /// Lỗi trong hàm này bị bỏ qua. Có thể gán sau khi tạo.
+  Future<void> Function()? onCleared;
 
   bool _flushing = false;
 
@@ -117,6 +122,11 @@ class PlaceEventUploader {
   /// Hàng đợi trên máy luôn được xóa trước; nếu máy chủ không với tới được thì báo lỗi để người dùng thử lại.
   Future<Either<Failure, Unit>> clearHistory() async {
     await _store.clear();
+    try {
+      await onCleared?.call();
+    } on Object {
+      // xóa lịch sử trên máy hỏng thì vẫn tiếp tục xóa trên máy chủ
+    }
     try {
       await _dio.delete<Object?>('/places/history');
       return const Right<Failure, Unit>(unit);

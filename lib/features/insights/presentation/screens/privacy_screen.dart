@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/di/injection_container.dart';
 import '../../../places/data/place_event_uploader.dart';
+import '../../../journey/presentation/widgets/gps_reliability_guide.dart';
+import '../../../journey/presentation/widgets/keep_screen_on_tile.dart';
 import '../../../places/domain/place_event_logger.dart';
 
 Future<void> openPrivacy(BuildContext context) {
@@ -22,6 +24,9 @@ class PrivacyScreen extends StatelessWidget {
         'Ảnh trong ghi chú.',
         'Danh sách địa điểm tải sẵn từ OpenStreetMap: app dùng trực tiếp, không gọi mạng trong vùng đã tải.',
         'Nhận dạng phương tiện, phát hiện điểm dừng và tổng kết đều chạy trên máy.',
+        'Hồ sơ sở thích dùng để cá nhân hóa gợi ý và tìm kiếm được tính ngay trên máy từ ghi chú và lịch sử hoạt động '
+            '(địa điểm bạn đã xem, lưu, chỉ đường, ghé), không gửi lên máy chủ hay AI. '
+            'Xóa được bằng nút "Xóa lịch sử tìm kiếm và hoạt động" bên dưới.',
       ],
     ),
     (
@@ -89,6 +94,19 @@ class PrivacyScreen extends StatelessWidget {
                 ),
               ),
           ],
+          Padding(
+            padding: const EdgeInsets.only(top: 20, bottom: 6),
+            child: Text('Ghi hành trình', style: text.titleMedium),
+          ),
+          const KeepScreenOnTile(),
+          ListTile(
+            key: const ValueKey<String>('privacy_gps_guide'),
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.gps_fixed),
+            title: const Text('Để định vị không bị ngắt khi tắt màn hình'),
+            subtitle: const Text('Hướng dẫn đặt pin và tự khởi động (nhất là máy Xiaomi).'),
+            onTap: () => showGpsReliabilityGuide(context),
+          ),
           const HistoryControls(),
         ],
       ),
@@ -123,7 +141,8 @@ class _HistoryControlsState extends State<HistoryControls> {
       builder: (BuildContext ctx) => AlertDialog(
         title: const Text('Xóa lịch sử?'),
         content: const Text(
-          'Xóa các địa điểm bạn đã xem, lưu, chỉ đường và các câu đã tìm, cả trên máy chủ lẫn dữ liệu đang chờ gửi trên máy. '
+          'Xóa các địa điểm bạn đã xem, lưu, chỉ đường, đã ghé và các câu đã tìm: trên máy chủ, dữ liệu đang chờ gửi '
+          'và lịch sử dùng để cá nhân hóa trên máy. '
           'Ghi chú và hành trình của bạn không bị xóa.',
         ),
         actions: <Widget>[
@@ -175,7 +194,9 @@ class _HistoryControlsState extends State<HistoryControls> {
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.delete_outline),
           title: const Text('Xóa lịch sử tìm kiếm và hoạt động'),
-          subtitle: const Text('Xóa dữ liệu đã gửi lên máy chủ và dữ liệu đang chờ gửi trên máy.'),
+          subtitle: const Text(
+            'Xóa dữ liệu đã gửi lên máy chủ, dữ liệu đang chờ gửi và lịch sử cá nhân hóa trên máy.',
+          ),
           onTap: _clear,
         ),
       ],

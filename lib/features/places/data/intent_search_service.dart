@@ -4,6 +4,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../../../core/error/failures.dart';
 import '../../notes/domain/entities/note.dart';
+import '../../personalization/domain/preference_model.dart';
 import '../domain/entities/note_signal.dart';
 import '../domain/entities/place.dart';
 import '../domain/entities/search_intent.dart';
@@ -31,10 +32,12 @@ class IntentSearchService {
   final SearchIntentSource _source;
   final Iterable<Place> Function() _places;
 
+  /// [preferences] (tùy chọn): hồ sơ sở thích dựng trên máy; không gửi đi đâu, chỉ dùng để xếp hạng.
   Future<Either<Failure, IntentSearchResult>> run(
     String query, {
     LatLng? near,
     Iterable<Note> notes = const <Note>[],
+    PreferenceModel? preferences,
   }) async {
     final String q = query.split(RegExp(r'\s+')).where((String s) => s.isNotEmpty).join(' ');
     if (q.length < 2) {
@@ -49,6 +52,7 @@ class IntentSearchService {
           intent: intent,
           notes: notes.map(NoteSignal.fromNote),
           near: near,
+          preferences: preferences,
         ),
       ),
     );

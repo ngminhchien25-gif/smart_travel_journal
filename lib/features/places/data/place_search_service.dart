@@ -2,6 +2,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../../notes/domain/entities/note_category.dart';
 import '../domain/entities/place.dart';
+import '../../personalization/domain/preference_model.dart';
 import '../domain/place_search_index.dart';
 import 'datasources/place_local_data_source.dart';
 import 'models/place_model.dart';
@@ -34,6 +35,13 @@ class PlaceSearchService {
     LatLng? near,
     Set<NoteCategory>? categories,
     int limit = 20,
+    PreferenceModel? preferences,
   }) =>
-      _ensure().search(query, near: near, categories: categories, limit: limit);
+      _ensure().search(
+        query,
+        near: near,
+        categories: categories,
+        limit: limit,
+        preferences: preferences,
+      );
 }
